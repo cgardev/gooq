@@ -64,6 +64,17 @@ type field[T any] struct {
 func (f field[T]) render(b *builder) { f.expr.render(b) }
 func (f field[T]) Name() string      { return f.name }
 
+// scanTargetProvider is implemented by typed fields that can allocate a scan
+// destination of their element type. The dynamic Select uses it to scan each
+// projected column into a value of the field's Go type, so dynamic Record rows
+// carry the same value types the equivalent typed SelectN projection would
+// produce, independent of the driver's native representations.
+type scanTargetProvider interface {
+	scanTarget() any
+}
+
+func (f field[T]) scanTarget() any { return new(T) }
+
 func (f field[T]) cmp(op string, v T) Condition {
 	return newCondition(&binaryPredicate{left: f.expr, op: op, right: bindOf(v)})
 }
