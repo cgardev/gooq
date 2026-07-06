@@ -1,4 +1,4 @@
-// Module integration holds the database integration tests for the jooq library.
+// Module integration holds the database integration tests for the gooq library.
 // It is a SEPARATE Go module on purpose: the core module (github.com/cgardev/gooq)
 // has zero external dependencies, and keeping testcontainers and the PostgreSQL
 // driver here ensures that consuming the library never pulls them in. The core

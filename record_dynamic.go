@@ -74,7 +74,7 @@ func Value[T any](r Record, name string) (T, error) {
 		}
 	}
 	var zero T
-	return zero, fmt.Errorf("jooq: column %q is not among the record's columns", name)
+	return zero, fmt.Errorf("gooq: column %q is not among the record's columns", name)
 }
 
 // ValueAt returns the i-th column of the record (zero-based) converted to T,
@@ -84,7 +84,7 @@ func Value[T any](r Record, name string) (T, error) {
 func ValueAt[T any](r Record, i int) (T, error) {
 	if i < 0 || i >= len(r.values) {
 		var zero T
-		return zero, fmt.Errorf("jooq: column index %d is out of range for a record of %d columns", i, len(r.values))
+		return zero, fmt.Errorf("gooq: column index %d is out of range for a record of %d columns", i, len(r.values))
 	}
 	return convertRecordValue[T](r.values[i], fmt.Sprintf("%d", i))
 }
@@ -116,7 +116,7 @@ func convertRecordValue[T any](value any, position string) (T, error) {
 			return source.Convert(targetType).Interface().(T), nil
 		}
 	}
-	return zero, fmt.Errorf("jooq: cannot use column %s value of type %T as %T", position, value, zero)
+	return zero, fmt.Errorf("gooq: cannot use column %s value of type %T as %T", position, value, zero)
 }
 
 // isNumericKind reports whether the reflect kind is an integer or floating

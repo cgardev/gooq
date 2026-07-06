@@ -1,4 +1,4 @@
-// Command example demonstrates the jooq-for-go query builder against the
+// Command example demonstrates the gooq-for-go query builder against the
 // generated table accessors in ./internal/db. It renders representative queries
 // rather than connecting to a database, so it runs with no external dependency
 // and showcases the single-AST, render-per-dialect design.

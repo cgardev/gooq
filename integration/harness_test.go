@@ -177,7 +177,7 @@ func library(t *testing.T) (context.Context, *sql.Tx) {
 	return ctx, tx
 }
 
-// seed inserts the canonical fixtures through the jooq insert builder. The data
+// seed inserts the canonical fixtures through the gooq insert builder. The data
 // is deliberately varied so the edge-case tests have something meaningful to
 // query: two authors (one with a JSONB metadata document, one without), three
 // books with different prices, page counts, print status, JSONB attribute

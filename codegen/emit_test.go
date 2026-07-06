@@ -311,7 +311,7 @@ func TestEmitTableTypeOverrideBySQLType(t *testing.T) {
 }
 
 // TestEmitTableCompiles asserts that the emitted source parses as valid Go. A
-// full type check would require resolving the jooq import, so parsing is used as
+// full type check would require resolving the gooq import, so parsing is used as
 // the lightweight proof of syntactic validity.
 func TestEmitTableCompiles(t *testing.T) {
 	table := TableSchema{

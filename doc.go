@@ -1,4 +1,4 @@
-// Package jooq provides a type-safe, fluent SQL query builder for Go inspired
+// Package gooq provides a type-safe, fluent SQL query builder for Go inspired
 // by the Java library jOOQ. It combines parametric Field[T] columns, positional
 // RecordN row types, step interfaces that make the clause order a compile-time
 // concern, and runtime dialect translation from a single abstract syntax tree.

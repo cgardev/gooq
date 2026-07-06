@@ -1,5 +1,5 @@
 // Package codegen introspects a PostgreSQL database and generates typed table
-// accessors compatible with the jooq query builder package.
+// accessors compatible with the gooq query builder package.
 //
 // The package depends only on the Go standard library. Database drivers are
 // intentionally not imported; callers must blank-import the driver appropriate

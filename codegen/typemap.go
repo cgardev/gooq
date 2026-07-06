@@ -2,7 +2,7 @@ package codegen
 
 import "strings"
 
-// goMapping describes how a SQL column type maps onto the jooq field types: the
+// goMapping describes how a SQL column type maps onto the gooq field types: the
 // Go field type used in the generated struct, the constructor that builds it,
 // and any additional package imports the field type requires.
 type goMapping struct {
@@ -11,7 +11,7 @@ type goMapping struct {
 	imports     []string
 }
 
-// typeMapping captures the refined non-nullable jooq field mapping for a SQL
+// typeMapping captures the refined non-nullable gooq field mapping for a SQL
 // data type together with the information needed to derive its nullable mapping.
 //
 // A nullable column is mapped in one of three ways, in order of precedence:
@@ -54,7 +54,7 @@ func normalizeType(dataType string) string {
 }
 
 // mappingFor translates a normalized SQL data type into its mapping, capturing
-// both the non-nullable jooq field descriptor and the underlying Go element
+// both the non-nullable gooq field descriptor and the underlying Go element
 // type. Recognized integer types map to a NumericField[int64], floating and
 // fixed-point types to a NumericField[float64], boolean types to a Field[bool],
 // temporal types to a Field[time.Time], binary types to a Field[[]byte], JSON

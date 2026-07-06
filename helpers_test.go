@@ -1,7 +1,7 @@
 package gooq
 
 // This file provides hand-written table definitions shaped exactly like the
-// output of cmd/jooq-gen, so the tests exercise the same exported code paths a
+// output of cmd/gooq-gen, so the tests exercise the same exported code paths a
 // generated schema would: they embed TableImpl and build columns through the
 // exported NewField/NewStringField/NewNumericField constructors.
 

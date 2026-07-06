@@ -1,6 +1,6 @@
-// Package integration contains the PostgreSQL integration tests for the jooq
+// Package integration contains the PostgreSQL integration tests for the gooq
 // query builder. The typed table accessors under internal/db are produced by
-// running the jooq code generator against a live PostgreSQL database; they are
+// running the gooq code generator against a live PostgreSQL database; they are
 // not written by hand.
 //
 // Regenerate the accessors after changing testdata/schema.sql by running the

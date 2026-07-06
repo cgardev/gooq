@@ -157,7 +157,7 @@ func newRowMapper[S any](rows *sql.Rows) (*rowMapper[S], error) {
 	var zero S
 	structType := reflect.TypeOf(zero)
 	if structType == nil || structType.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("jooq: FetchInto target %T is not a struct type", zero)
+		return nil, fmt.Errorf("gooq: FetchInto target %T is not a struct type", zero)
 	}
 
 	columns, err := rows.Columns()
@@ -223,7 +223,7 @@ func (m *rowMapper[S]) columnIndex(column string) (int, error) {
 			return i, nil
 		}
 	}
-	return 0, fmt.Errorf("jooq: key column %q is not among the selected columns", column)
+	return 0, fmt.Errorf("gooq: key column %q is not among the selected columns", column)
 }
 
 // scan maps the current row into a new value of S.
@@ -282,7 +282,7 @@ func convertKey[K comparable](scanned any) (K, error) {
 	if keyType != nil && source.Type().ConvertibleTo(keyType) {
 		return source.Convert(keyType).Interface().(K), nil
 	}
-	return zero, fmt.Errorf("jooq: cannot use key value of type %T as key type %T", value, zero)
+	return zero, fmt.Errorf("gooq: cannot use key value of type %T as key type %T", value, zero)
 }
 
 // dereference unwraps a scan target back to the underlying scanned value. A
