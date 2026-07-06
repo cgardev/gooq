@@ -11,7 +11,7 @@ import (
 )
 
 // These tests read top to bottom as small stories. Each opens a seeded library,
-// runs one fluent jooq query, and asserts the typed result. The container, the
+// runs one fluent gooq query, and asserts the typed result. The container, the
 // schema, the seeding, and the per-test rollback all live in harness_test.go, so
 // nothing here repeats the plumbing.
 

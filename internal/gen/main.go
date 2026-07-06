@@ -1,6 +1,6 @@
 // Command gen produces the repetitive higher-arity Record and Select code for
-// the jooq package. It is invoked by the //go:generate directive in doc.go and
-// writes record_gen.go and select_gen.go into the parent jooq package directory.
+// the gooq package. It is invoked by the //go:generate directive in doc.go and
+// writes record_gen.go and select_gen.go into the parent gooq package directory.
 //
 // Arities 1 through 5 are written by hand; this program emits 6 through 22.
 package main

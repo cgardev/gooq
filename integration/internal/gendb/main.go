@@ -1,6 +1,6 @@
 // Command gendb regenerates the typed table accessors used by the integration
 // tests. It starts a disposable PostgreSQL container, applies the authoritative
-// schema from testdata/schema.sql, and runs the jooq code generator against the
+// schema from testdata/schema.sql, and runs the gooq code generator against the
 // live database. The generated files are written to internal/db.
 //
 // Run it from the integration module root with:

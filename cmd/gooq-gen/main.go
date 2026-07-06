@@ -1,11 +1,11 @@
-// Command gooq-gen generates typed table accessors for the jooq query builder by
+// Command gooq-gen generates typed table accessors for the gooq query builder by
 // introspecting a live database schema through the standard information_schema
 // catalog. For each table it writes a "<table>.gen.go" file containing an
 // embedded gooq.TableImpl, one typed Field per column, an As method for
 // aliasing, key metadata accessors, and a package-level accessor variable.
 //
 // The command is a thin wrapper around the github.com/cgardev/gooq/codegen
-// package. The jooq library itself imports no database driver. To run this
+// package. The gooq library itself imports no database driver. To run this
 // command, the caller builds it with their driver blank-imported, for example:
 //
 //	import _ "github.com/jackc/pgx/v5/stdlib" // for the "postgres" driver

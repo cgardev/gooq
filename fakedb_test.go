@@ -14,12 +14,12 @@ import (
 // *sql.Result values without any external dependency or live database.
 
 func init() {
-	sql.Register("jooqfake", fakeDriver{})
+	sql.Register("gooqfake", fakeDriver{})
 }
 
 // openFakeDB returns a *sql.DB backed by the fake driver.
 func openFakeDB() *sql.DB {
-	db, err := sql.Open("jooqfake", "")
+	db, err := sql.Open("gooqfake", "")
 	if err != nil {
 		panic(err)
 	}
@@ -69,7 +69,7 @@ type fakeConn struct{}
 func (*fakeConn) Prepare(query string) (driver.Stmt, error) { return &fakeStmt{}, nil }
 func (*fakeConn) Close() error                              { return nil }
 func (*fakeConn) Begin() (driver.Tx, error) {
-	return nil, errors.New("jooqfake: transactions unsupported")
+	return nil, errors.New("gooqfake: transactions unsupported")
 }
 
 func namedToValues(named []driver.NamedValue) []driver.Value {

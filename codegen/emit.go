@@ -8,7 +8,7 @@ import (
 	"text/template"
 )
 
-// gooqImport is the import path of the runtime jooq package whose field types
+// gooqImport is the import path of the runtime gooq package whose field types
 // the generated code references.
 const gooqImport = "github.com/cgardev/gooq"
 
@@ -31,7 +31,7 @@ type templateColumn struct {
 	Field string
 	// Type is the Go field type, such as "gooq.NumericField[int64]".
 	Type string
-	// Constructor is the jooq constructor for the field, such as
+	// Constructor is the gooq constructor for the field, such as
 	// "gooq.NewNumericField[int64]".
 	Constructor string
 	// Column is the unqualified database column name.

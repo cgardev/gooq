@@ -14,7 +14,7 @@ import (
 // FetchMap, FetchGroups) and the typed RETURNING helpers (ReturningInto,
 // ReturningOneInto). The golden cases assert the rendered RETURNING SQL for both
 // dialects; the mapping cases run against the package's existing in-process
-// "jooqfake" driver (see fakedb_test.go) so the reflection-based scanner is
+// "gooqfake" driver (see fakedb_test.go) so the reflection-based scanner is
 // exercised end to end without any external dependency.
 
 func TestReturningIntoRendersStatementSQL(t *testing.T) {
@@ -67,7 +67,7 @@ func TestReturningIntoRendersStatementSQL(t *testing.T) {
 
 // fakeStatement adapts a column list and row data already queued through
 // queueRows to the statement interface, so the mapping helpers can run them
-// through the jooqfake driver without rendering real SQL.
+// through the gooqfake driver without rendering real SQL.
 type fakeStatement struct{}
 
 func (fakeStatement) SQL() (string, []any, error) { return "SELECT mapped", nil, nil }
