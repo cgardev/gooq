@@ -1,7 +1,10 @@
 package integration
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/cgardev/gooq"
 	"github.com/cgardev/gooq/integration/internal/db"
@@ -85,6 +88,225 @@ func TestPostgresNumericNeg(t *testing.T) {
 
 		equal(t, "count", len(rows), 1)
 		equal(t, "negated rating", rows[0].V1, int64(-5))
+	})
+}
+
+func TestPostgresStringPredicates(t *testing.T) {
+	t.Run("matches titles by literal fragments", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		// Every seeded title contains "Programming", one starts with "The C",
+		// and two end with "Language".
+		containing, err := gooq.Select1(db.Book.Id).
+			From(db.Book).
+			Where(db.Book.Title.Contains("Programming")).
+			Fetch(ctx, tx)
+		noError(t, "titles containing Programming", err)
+		equal(t, "containing count", len(containing), 3)
+
+		starting, err := gooq.Select1(db.Book.Title).
+			From(db.Book).
+			Where(db.Book.Title.StartsWith("The C")).
+			Fetch(ctx, tx)
+		noError(t, "titles starting with The C", err)
+		equal(t, "starting count", len(starting), 1)
+		equal(t, "starting title", starting[0].V1, "The C Programming Language")
+
+		ending, err := gooq.Select1(db.Book.Id).
+			From(db.Book).
+			Where(db.Book.Title.EndsWith("Language")).
+			OrderBy(db.Book.Id.Asc()).
+			Fetch(ctx, tx)
+		noError(t, "titles ending with Language", err)
+		equal(t, "ending count", len(ending), 2)
+		equal(t, "first ending match", ending[0].V1, bookGo)
+		equal(t, "second ending match", ending[1].V1, bookC)
+	})
+
+	t.Run("matches LIKE wildcard characters literally", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		// The first label contains the literal text "50%"; the second would
+		// also match an unescaped "%50%%" pattern because it contains "50".
+		// Only the first row coming back proves the wildcards are escaped.
+		_, err := gooq.InsertInto(db.Tag).
+			Columns(db.Tag.Id, db.Tag.BookId, db.Tag.Label).
+			Values("d0000000-0000-0000-0000-000000000001", bookGo, "50%_deal").
+			Values("d0000000-0000-0000-0000-000000000002", bookGo, "500 deal").
+			Execute(ctx, tx)
+		noError(t, "seed tags", err)
+
+		rows, err := gooq.Select1(db.Tag.Label).
+			From(db.Tag).
+			Where(db.Tag.Label.Contains("50%")).
+			Fetch(ctx, tx)
+		noError(t, "labels containing 50%", err)
+		equal(t, "literal match count", len(rows), 1)
+		equal(t, "literal match", rows[0].V1, "50%_deal")
+	})
+}
+
+func TestPostgresStringExpressions(t *testing.T) {
+	t.Run("derives text values from a title column", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		// "The Go Programming Language": characters 5-6 spell "Go", the tail
+		// from position 20 spells "Language", and "Programming" starts at
+		// position 8.
+		row, err := gooq.Select4(
+			db.Book.Title.Substring(5, 2),
+			db.Book.Title.SubstringFrom(20),
+			db.Book.Title.Replace("Go", "Rust"),
+			db.Book.Title.Position("Programming"),
+		).
+			From(db.Book).
+			Where(db.Book.Id.EQ(bookGo)).
+			FetchSingle(ctx, tx)
+		noError(t, "derived text values", err)
+
+		equal(t, "substring", row.V1, "Go")
+		equal(t, "substring from", row.V2, "Language")
+		equal(t, "replace", row.V3, "The Rust Programming Language")
+		equal(t, "position", row.V4, int64(8))
+	})
+
+	t.Run("reports position zero for absent text", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		row, err := gooq.Select1(db.Book.Title.Position("Zebra")).
+			From(db.Book).
+			Where(db.Book.Id.EQ(bookGo)).
+			FetchSingle(ctx, tx)
+		noError(t, "absent position", err)
+		equal(t, "position", row.V1, int64(0))
+	})
+}
+
+// postedAtFixture is the deterministic instant used by the temporal field
+// tests. Its components are all distinct, so a wrong extraction cannot pass by
+// coincidence.
+var postedAtFixture = time.Date(2021, time.March, 14, 15, 9, 26, 0, time.UTC)
+
+// seedTimedReview inserts one review carrying the deterministic posted_at
+// fixture and returns its identifier.
+func seedTimedReview(ctx context.Context, t *testing.T, conn gooq.Querier) string {
+	t.Helper()
+	const id = "c0000000-0000-0000-0000-000000000099"
+	_, err := gooq.InsertInto(db.Review).
+		Columns(db.Review.Id, db.Review.BookId, db.Review.Reviewer, db.Review.Rating, db.Review.Body, db.Review.PostedAt).
+		Values(id, bookGo, "Chronos", int64(4), text("Timely."), postedAtFixture).
+		Execute(ctx, conn)
+	noError(t, "seed timed review", err)
+	return id
+}
+
+func TestPostgresTemporalExtraction(t *testing.T) {
+	t.Run("extracts every component of a timestamp", func(t *testing.T) {
+		ctx, tx := library(t)
+		id := seedTimedReview(ctx, t, tx)
+
+		row, err := gooq.Select6(
+			db.Review.PostedAt.Year(),
+			db.Review.PostedAt.Month(),
+			db.Review.PostedAt.Day(),
+			db.Review.PostedAt.Hour(),
+			db.Review.PostedAt.Minute(),
+			db.Review.PostedAt.Second(),
+		).
+			From(db.Review).
+			Where(db.Review.Id.EQ(id)).
+			FetchSingle(ctx, tx)
+		noError(t, "extract components", err)
+
+		equal(t, "year", row.V1, int64(2021))
+		equal(t, "month", row.V2, int64(3))
+		equal(t, "day", row.V3, int64(14))
+		equal(t, "hour", row.V4, int64(15))
+		equal(t, "minute", row.V5, int64(9))
+		equal(t, "second", row.V6, int64(26))
+	})
+}
+
+func TestPostgresTemporalArithmetic(t *testing.T) {
+	t.Run("shifts a timestamp by whole units", func(t *testing.T) {
+		ctx, tx := library(t)
+		id := seedTimedReview(ctx, t, tx)
+
+		row, err := gooq.Select2(
+			db.Review.PostedAt.AddDays(3),
+			db.Review.PostedAt.AddYears(-1),
+		).
+			From(db.Review).
+			Where(db.Review.Id.EQ(id)).
+			FetchSingle(ctx, tx)
+		noError(t, "shifted timestamps", err)
+
+		if want := postedAtFixture.AddDate(0, 0, 3); !row.V1.Equal(want) {
+			t.Errorf("three days later = %v, want %v", row.V1, want)
+		}
+		if want := postedAtFixture.AddDate(-1, 0, 0); !row.V2.Equal(want) {
+			t.Errorf("one year earlier = %v, want %v", row.V2, want)
+		}
+	})
+
+	t.Run("compares against the current timestamp", func(t *testing.T) {
+		ctx, tx := library(t)
+		id := seedTimedReview(ctx, t, tx)
+
+		// The fixture lies in the past, so the review must satisfy the
+		// predicate against CURRENT_TIMESTAMP.
+		rows, err := gooq.Select1(db.Review.Id).
+			From(db.Review).
+			Where(db.Review.PostedAt.LTField(gooq.CurrentTimestamp()).And(db.Review.Id.EQ(id))).
+			Fetch(ctx, tx)
+		noError(t, "posted before now", err)
+		equal(t, "count", len(rows), 1)
+	})
+}
+
+func TestPostgresJSONOperators(t *testing.T) {
+	t.Run("filters on an attribute extracted as text", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		// Two of the three seeded attribute documents carry the paperback
+		// format.
+		rows, err := gooq.Select1(db.Book.Id).
+			From(db.Book).
+			Where(db.Book.Attributes.GetAttributeAsText("format").EQ("paperback")).
+			OrderBy(db.Book.Id.Asc()).
+			Fetch(ctx, tx)
+		noError(t, "paperback books", err)
+		equal(t, "paperback count", len(rows), 2)
+		equal(t, "first paperback", rows[0].V1, bookGo)
+		equal(t, "second paperback", rows[1].V1, bookC)
+	})
+
+	t.Run("traverses a nested document by chaining accessors", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		// The Go book's languages array is ["en", "es"].
+		row, err := gooq.Select1(db.Book.Attributes.GetAttribute("languages").GetElementAsText(1)).
+			From(db.Book).
+			Where(db.Book.Id.EQ(bookGo)).
+			FetchSingle(ctx, tx)
+		noError(t, "second language", err)
+		equal(t, "second language", row.V1, "es")
+	})
+
+	t.Run("returns an attribute as a JSON document", func(t *testing.T) {
+		ctx, tx := library(t)
+
+		row, err := gooq.Select1(db.Book.Attributes.GetAttribute("languages")).
+			From(db.Book).
+			Where(db.Book.Id.EQ(bookGo)).
+			FetchSingle(ctx, tx)
+		noError(t, "languages document", err)
+
+		var languages []string
+		noError(t, "unmarshal languages", json.Unmarshal(row.V1, &languages))
+		equal(t, "language count", len(languages), 2)
+		equal(t, "first language", languages[0], "en")
+		equal(t, "second language", languages[1], "es")
 	})
 }
 

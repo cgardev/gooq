@@ -4,7 +4,6 @@ package db
 
 import (
 	"github.com/cgardev/gooq"
-	"time"
 )
 
 // authorTable is the generated typed accessor for the "author" table.
@@ -14,7 +13,7 @@ type authorTable struct {
 	Name      gooq.StringField
 	Email     gooq.StringField
 	Metadata  gooq.Field[[]byte]
-	CreatedAt gooq.Field[time.Time]
+	CreatedAt gooq.TemporalField
 }
 
 func newAuthorTable(alias string) *authorTable {
@@ -25,7 +24,7 @@ func newAuthorTable(alias string) *authorTable {
 		Name:      gooq.NewStringField(base, "name"),
 		Email:     gooq.NewStringField(base, "email"),
 		Metadata:  gooq.NewField[[]byte](base, "metadata"),
-		CreatedAt: gooq.NewField[time.Time](base, "created_at"),
+		CreatedAt: gooq.NewTemporalField(base, "created_at"),
 	}
 }
 

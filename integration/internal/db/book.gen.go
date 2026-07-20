@@ -4,7 +4,6 @@ package db
 
 import (
 	"database/sql"
-	"encoding/json"
 	"github.com/cgardev/gooq"
 	"time"
 )
@@ -21,9 +20,9 @@ type bookTable struct {
 	PageCount   gooq.NumericField[int64]
 	InPrint     gooq.Field[bool]
 	Status      gooq.Field[BookStatus]
-	Attributes  gooq.Field[json.RawMessage]
+	Attributes  gooq.JSONField
 	PublishedAt gooq.Field[sql.Null[time.Time]]
-	CreatedAt   gooq.Field[time.Time]
+	CreatedAt   gooq.TemporalField
 }
 
 func newBookTable(alias string) *bookTable {
@@ -39,9 +38,9 @@ func newBookTable(alias string) *bookTable {
 		PageCount:   gooq.NewNumericField[int64](base, "page_count"),
 		InPrint:     gooq.NewField[bool](base, "in_print"),
 		Status:      gooq.NewField[BookStatus](base, "status"),
-		Attributes:  gooq.NewField[json.RawMessage](base, "attributes"),
+		Attributes:  gooq.NewJSONField(base, "attributes"),
 		PublishedAt: gooq.NewField[sql.Null[time.Time]](base, "published_at"),
-		CreatedAt:   gooq.NewField[time.Time](base, "created_at"),
+		CreatedAt:   gooq.NewTemporalField(base, "created_at"),
 	}
 }
 

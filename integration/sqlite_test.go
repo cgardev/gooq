@@ -54,8 +54,11 @@ func sqliteDB(t *testing.T) (context.Context, *sql.DB) {
 	ctx := context.Background()
 
 	// A temporary file (rather than ":memory:") keeps the schema visible across
-	// every pooled connection the *sql.DB may open.
-	dsn := filepath.Join(t.TempDir(), "library.db") + "?_pragma=foreign_keys(1)"
+	// every pooled connection the *sql.DB may open. The _time_format option makes
+	// the driver store time.Time values in the ISO-8601 text form SQLite's own
+	// date and time functions understand, which the temporal field operations
+	// (extraction and date arithmetic) rely on.
+	dsn := filepath.Join(t.TempDir(), "library.db") + "?_pragma=foreign_keys(1)&_time_format=sqlite"
 	conn, err := sql.Open("sqlite", dsn)
 	noError(t, "open sqlite database", err)
 	t.Cleanup(func() { _ = conn.Close() })

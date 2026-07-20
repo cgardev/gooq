@@ -203,10 +203,10 @@ func TestMapSQLType(t *testing.T) {
 		{"boolean", false, "gooq.Field[bool]", "gooq.NewField[bool]", nil},
 		{"VARCHAR(255)", false, "gooq.StringField", "gooq.NewStringField", nil},
 		{"uuid", false, "gooq.StringField", "gooq.NewStringField", nil},
-		{"timestamp with time zone", false, "gooq.Field[time.Time]", "gooq.NewField[time.Time]", []string{"time"}},
-		{"date", false, "gooq.Field[time.Time]", "gooq.NewField[time.Time]", []string{"time"}},
+		{"timestamp with time zone", false, "gooq.TemporalField", "gooq.NewTemporalField", nil},
+		{"date", false, "gooq.TemporalField", "gooq.NewTemporalField", nil},
 		{"bytea", false, "gooq.Field[[]byte]", "gooq.NewField[[]byte]", nil},
-		{"jsonb", false, "gooq.Field[json.RawMessage]", "gooq.NewField[json.RawMessage]", []string{"encoding/json"}},
+		{"jsonb", false, "gooq.JSONField", "gooq.NewJSONField", nil},
 		{"some_unknown_type", false, "gooq.StringField", "gooq.NewStringField", nil},
 
 		// Nullable scalar mappings wrap the element type in sql.Null and import

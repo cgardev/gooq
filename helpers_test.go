@@ -7,20 +7,24 @@ package gooq
 
 type bookTable struct {
 	TableImpl
-	ID       Field[int64]
-	Title    StringField
-	Price    NumericField[float64]
-	AuthorID Field[int64]
+	ID         Field[int64]
+	Title      StringField
+	Price      NumericField[float64]
+	AuthorID   Field[int64]
+	Attributes JSONField
+	CreatedAt  TemporalField
 }
 
 func newBookTable(alias string) *bookTable {
 	base := NewTable("book").WithAlias(alias)
 	return &bookTable{
-		TableImpl: base,
-		ID:        NewField[int64](base, "id"),
-		Title:     NewStringField(base, "title"),
-		Price:     NewNumericField[float64](base, "price"),
-		AuthorID:  NewField[int64](base, "author_id"),
+		TableImpl:  base,
+		ID:         NewField[int64](base, "id"),
+		Title:      NewStringField(base, "title"),
+		Price:      NewNumericField[float64](base, "price"),
+		AuthorID:   NewField[int64](base, "author_id"),
+		Attributes: NewJSONField(base, "attributes"),
+		CreatedAt:  NewTemporalField(base, "created_at"),
 	}
 }
 
