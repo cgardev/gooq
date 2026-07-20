@@ -5,7 +5,6 @@ package db
 import (
 	"database/sql"
 	"github.com/cgardev/gooq"
-	"time"
 )
 
 // reviewTable is the generated typed accessor for the "review" table.
@@ -16,7 +15,7 @@ type reviewTable struct {
 	Reviewer gooq.StringField
 	Rating   gooq.NumericField[int64]
 	Body     gooq.Field[sql.Null[string]]
-	PostedAt gooq.Field[time.Time]
+	PostedAt gooq.TemporalField
 }
 
 func newReviewTable(alias string) *reviewTable {
@@ -28,7 +27,7 @@ func newReviewTable(alias string) *reviewTable {
 		Reviewer:  gooq.NewStringField(base, "reviewer"),
 		Rating:    gooq.NewNumericField[int64](base, "rating"),
 		Body:      gooq.NewField[sql.Null[string]](base, "body"),
-		PostedAt:  gooq.NewField[time.Time](base, "posted_at"),
+		PostedAt:  gooq.NewTemporalField(base, "posted_at"),
 	}
 }
 

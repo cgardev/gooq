@@ -63,12 +63,17 @@ func TestEmitTableGolden(t *testing.T) {
 	})
 }
 
-func TestEmitTableImportsTime(t *testing.T) {
+// TestEmitTableRefinedTemporalAndJSONColumns verifies that non-nullable
+// temporal and JSON columns map onto the refined TemporalField and JSONField
+// types. Both refined types name their element type only inside the gooq
+// package, so neither the time nor the encoding/json import is required.
+func TestEmitTableRefinedTemporalAndJSONColumns(t *testing.T) {
 	table := TableSchema{
 		Name: "event",
 		Columns: []Column{
 			{Name: "id", DataType: "integer"},
 			{Name: "created_at", DataType: "timestamp with time zone"},
+			{Name: "payload", DataType: "jsonb"},
 		},
 	}
 
@@ -76,13 +81,20 @@ func TestEmitTableImportsTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmitTable: %v", err)
 	}
-	got := collapse(source)
 
-	if !strings.Contains(got, `"time"`) {
-		t.Errorf("expected the time import, got:\n%s", source)
+	assertFragments(t, source, []string{
+		"CreatedAt gooq.TemporalField",
+		`CreatedAt: gooq.NewTemporalField(base, "created_at"),`,
+		"Payload gooq.JSONField",
+		`Payload: gooq.NewJSONField(base, "payload"),`,
+	})
+
+	got := collapse(source)
+	if strings.Contains(got, `"time"`) {
+		t.Errorf("did not expect the time import:\n%s", source)
 	}
-	if !strings.Contains(got, "CreatedAt gooq.Field[time.Time]") {
-		t.Errorf("expected a time.Time field, got:\n%s", source)
+	if strings.Contains(got, `"encoding/json"`) {
+		t.Errorf("did not expect the encoding/json import:\n%s", source)
 	}
 }
 

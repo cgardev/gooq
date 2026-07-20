@@ -57,9 +57,9 @@ func normalizeType(dataType string) string {
 // both the non-nullable gooq field descriptor and the underlying Go element
 // type. Recognized integer types map to a NumericField[int64], floating and
 // fixed-point types to a NumericField[float64], boolean types to a Field[bool],
-// temporal types to a Field[time.Time], binary types to a Field[[]byte], JSON
-// types to a Field[json.RawMessage], and textual types to a StringField. Any
-// unrecognized type falls back to a StringField.
+// temporal types to a TemporalField, binary types to a Field[[]byte], JSON
+// types to a JSONField, and textual types to a StringField. Any unrecognized
+// type falls back to a StringField.
 func mappingFor(dataType string) typeMapping {
 	switch normalizeType(dataType) {
 	case "integer", "int", "int2", "int4", "int8", "smallint", "bigint",
@@ -94,11 +94,9 @@ func mappingFor(dataType string) typeMapping {
 		"timestamp without time zone", "date", "time", "timetz",
 		"time with time zone", "time without time zone", "datetime":
 		return typeMapping{
-			nonNullable: goMapping{
-				fieldType:   "gooq.Field[time.Time]",
-				constructor: "gooq.NewField[time.Time]",
-				imports:     []string{"time"},
-			},
+			// The refined TemporalField names time.Time only inside the gooq
+			// package, so the non-nullable mapping needs no extra import.
+			nonNullable:    goMapping{fieldType: "gooq.TemporalField", constructor: "gooq.NewTemporalField"},
 			element:        "time.Time",
 			elementImports: []string{"time"},
 		}
@@ -114,11 +112,9 @@ func mappingFor(dataType string) typeMapping {
 
 	case "json", "jsonb":
 		return typeMapping{
-			nonNullable: goMapping{
-				fieldType:   "gooq.Field[json.RawMessage]",
-				constructor: "gooq.NewField[json.RawMessage]",
-				imports:     []string{"encoding/json"},
-			},
+			// The refined JSONField names json.RawMessage only inside the gooq
+			// package, so the non-nullable mapping needs no extra import.
+			nonNullable: goMapping{fieldType: "gooq.JSONField", constructor: "gooq.NewJSONField"},
 			// A SQL NULL cannot be scanned into the named slice type
 			// json.RawMessage: database/sql only assigns a nil driver value to
 			// *[]byte, *sql.RawBytes, or *any. A nullable JSON column therefore
