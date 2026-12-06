@@ -93,3 +93,120 @@ func TestBatchExecRenderErrorStops(t *testing.T) {
 		t.Fatalf("calls = %d, want 0 (nothing executed)", db.calls)
 	}
 }
+
+func TestBatchBindPreparedAndUnprepared(t *testing.T) {
+	ctx := context.Background()
+	tmpl := InsertInto(Book).Columns2(Book.Title, Book.Price).Values("", 0.0)
+
+	t.Run("unprepared Querier", func(t *testing.T) {
+		db := &batchRecordingDB{}
+		res, err := BatchBind(ctx, db, tmpl,
+			[]any{"Go", 29.0},
+			[]any{"Rust", 35.0},
+		)
+		if err != nil {
+			t.Fatalf("BatchBind err: %v", err)
+		}
+		if len(res) != 2 || len(db.queries) != 2 {
+			t.Fatalf("res=%d queries=%d, want 2", len(res), len(db.queries))
+		}
+		// Mismatched arg count fails fast.
+		if _, err := BatchBind(ctx, db, tmpl, []any{"only-one"}); !errors.Is(err, ErrColumnValueMismatch) {
+			t.Errorf("mismatch err = %v, want ErrColumnValueMismatch", err)
+		}
+	})
+
+	t.Run("prepared via *gooq.DB fires hooks", func(t *testing.T) {
+		resetFake()
+		raw := openFakeDB()
+		defer raw.Close()
+
+		var hookCount int
+		client := New(raw, SQLite(), WithHooks(ExecuteHookFuncs{
+			AfterFunc: func(_ context.Context, ev ExecuteEvent) {
+				hookCount++
+			},
+		}))
+
+		res, err := BatchBind(ctx, client, tmpl,
+			[]any{"A", 1.0},
+			[]any{"B", 2.0},
+			[]any{"C", 3.0},
+		)
+		if err != nil {
+			t.Fatalf("BatchBind prepared err: %v", err)
+		}
+		if len(res) != 3 || hookCount != 3 {
+			t.Fatalf("res=%d hooks=%d, want 3/3", len(res), hookCount)
+		}
+		if _, err := BatchBind(ctx, client, tmpl, []any{"bad"}); !errors.Is(err, ErrColumnValueMismatch) {
+			t.Errorf("prepared mismatch err = %v, want ErrColumnValueMismatch", err)
+		}
+		if res, err := BatchBind(ctx, client, tmpl); err != nil || len(res) != 0 {
+			t.Errorf("empty argSets = (%d, %v)", len(res), err)
+		}
+	})
+
+	t.Run("guards", func(t *testing.T) {
+		if _, err := BatchBind(ctx, nil, tmpl); !errors.Is(err, ErrNilDB) {
+			t.Errorf("nil db err = %v, want ErrNilDB", err)
+		}
+		if _, err := BatchBind(ctx, &batchRecordingDB{}, nil); !errors.Is(err, ErrNilOperand) {
+			t.Errorf("nil stmt err = %v, want ErrNilOperand", err)
+		}
+	})
+}
+
+func TestBulkInsertChunkingAndGuards(t *testing.T) {
+	ctx := context.Background()
+	type item struct {
+		title string
+		price float64
+	}
+	items := []item{{"A", 1}, {"B", 2}, {"C", 3}, {"D", 4}, {"E", 5}}
+	cols := []AnyField{Book.Title, Book.Price}
+	rowFn := func(it item) []any { return []any{it.title, it.price} }
+
+	db := &batchRecordingDB{}
+	client := New(db, SQLite())
+
+	_, err := BulkInsert(ctx, client, Book, cols, items, rowFn, WithChunkSize(2))
+	if err != nil {
+		t.Fatalf("BulkInsert err: %v", err)
+	}
+	if len(db.queries) != 3 {
+		t.Fatalf("chunks = %d, want 3 (2+2+1)", len(db.queries))
+	}
+	if len(db.args[0]) != 4 || len(db.args[1]) != 4 || len(db.args[2]) != 2 {
+		t.Errorf("chunk arg counts = %d/%d/%d, want 4/4/2", len(db.args[0]), len(db.args[1]), len(db.args[2]))
+	}
+
+	// Empty items executes zero queries.
+	db2 := &batchRecordingDB{}
+	if n, err := BulkInsert(ctx, db2, Book, cols, []item(nil), rowFn); err != nil || n != 0 || db2.calls != 0 {
+		t.Fatalf("empty BulkInsert = (%d, %v, calls=%d)", n, err, db2.calls)
+	}
+
+	// Validation guards
+	if _, err := BulkInsert(ctx, nil, Book, cols, items, rowFn); !errors.Is(err, ErrNilDB) {
+		t.Errorf("nil db err = %v, want ErrNilDB", err)
+	}
+	if _, err := BulkInsert(ctx, db2, nil, cols, items, rowFn); !errors.Is(err, ErrNilTable) {
+		t.Errorf("nil table err = %v, want ErrNilTable", err)
+	}
+	if _, err := BulkInsert(ctx, db2, Book, nil, items, rowFn); !errors.Is(err, ErrEmptyInsert) {
+		t.Errorf("empty cols err = %v, want ErrEmptyInsert", err)
+	}
+	if _, err := BulkInsert(ctx, db2, Book, []AnyField{nil}, items, rowFn); !errors.Is(err, ErrNilOperand) {
+		t.Errorf("nil col err = %v, want ErrNilOperand", err)
+	}
+	if _, err := BulkInsert(ctx, db2, Book, cols, items, nil); !errors.Is(err, ErrNilOperand) {
+		t.Errorf("nil rowFn err = %v, want ErrNilOperand", err)
+	}
+	if _, err := BulkInsert(ctx, db2, Book, cols, items, rowFn, WithChunkSize(0)); !errors.Is(err, ErrInvalidChunkSize) {
+		t.Errorf("chunkSize=0 err = %v, want ErrInvalidChunkSize", err)
+	}
+	if _, err := BulkInsert(ctx, db2, Book, cols, items, func(item) []any { return []any{"short"} }); !errors.Is(err, ErrColumnValueMismatch) {
+		t.Errorf("short row err = %v, want ErrColumnValueMismatch", err)
+	}
+}
