@@ -94,5 +94,5 @@ func (j jsonField) GetElementAsText(index int) Field[string] {
 
 // NewJSONField builds a qualified JSON or JSONB column field.
 func NewJSONField(base TableImpl, name string) JSONField {
-	return jsonField{field: field[json.RawMessage]{expr: &columnNode{qualifier: base.Qualifier(), name: name}, name: name}}
+	return jsonField{field: field[json.RawMessage]{expr: newColumnNode(base, name), name: name}}
 }

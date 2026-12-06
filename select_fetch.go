@@ -8,7 +8,7 @@ import (
 
 func fetchAnyRows[R any](ctx context.Context, db Querier, q Statement, scan func(*sql.Rows) (R, error)) (R, bool, error) {
 	var zero R
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -19,17 +19,17 @@ func fetchAnyRows[R any](ctx context.Context, db Querier, q Statement, scan func
 	defer rows.Close()
 
 	if !rows.Next() {
-		return zero, false, rows.Err()
+		return zero, false, TranslateError(rows.Err())
 	}
 	first, err := scan(rows)
 	if err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if err := rows.Close(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if err := rows.Err(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	return first, true, nil
 }
@@ -37,7 +37,7 @@ func fetchAnyRows[R any](ctx context.Context, db Querier, q Statement, scan func
 func fetchSeqRows[R any](ctx context.Context, db Querier, q Statement, scan func(*sql.Rows) (R, error)) iter.Seq2[R, error] {
 	return func(yield func(R, error) bool) {
 		var zero R
-		query, args, err := q.SQL()
+		query, args, err := renderForQuerier(db, q)
 		if err != nil {
 			yield(zero, err)
 			return
@@ -60,7 +60,7 @@ func fetchSeqRows[R any](ctx context.Context, db Querier, q Statement, scan func
 			}
 		}
 		if err := rows.Err(); err != nil {
-			yield(zero, err)
+			yield(zero, TranslateError(err))
 		}
 	}
 }
@@ -98,7 +98,8 @@ func (s SelectFinalStep[R]) FetchSeq(ctx context.Context, db Querier) iter.Seq2[
 // matches at least one row.
 func (s SelectFinalStep[R]) FetchExists(ctx context.Context, db Querier) (bool, error) {
 	b := s.builder()
-	bld := newBuilder(b.dialect)
+	d, m := resolveDialectAndMapping(db, b.dialect, b.dialectExplicit)
+	bld := newBuilderWithMapping(d, m)
 	bld.writeString("SELECT ")
 	Exists(s).render(bld)
 	query, args, err := bld.result()
@@ -124,7 +125,8 @@ func (s SelectFinalStep[R]) FetchExists(ctx context.Context, db Querier) (bool, 
 // returns the total number of rows produced by the query.
 func (s SelectFinalStep[R]) FetchCount(ctx context.Context, db Querier) (int64, error) {
 	b := s.builder()
-	bld := newBuilder(b.dialect)
+	d, m := resolveDialectAndMapping(db, b.dialect, b.dialectExplicit)
+	bld := newBuilderWithMapping(d, m)
 	bld.writeString("SELECT COUNT(*) FROM ")
 	s.renderSubquery(bld)
 	bld.writeString(" AS ")

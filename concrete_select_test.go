@@ -145,7 +145,10 @@ func TestSelectStepZeroValueAndNilGuards(t *testing.T) {
 	if _, err := FetchMap[int64, struct{}](context.Background(), nil, nil, "id"); !errors.Is(err, ErrNilOperand) {
 		t.Errorf("FetchMap(nil) err = %v, want ErrNilOperand", err)
 	}
-	if _, err := BatchExec(context.Background(), nil, nil); !errors.Is(err, ErrNilOperand) {
-		t.Errorf("BatchExec(nil) err = %v, want ErrNilOperand", err)
+	if _, err := BatchExec(context.Background(), &batchRecordingDB{}, nil); !errors.Is(err, ErrNilOperand) {
+		t.Errorf("BatchExec(nil step) err = %v, want ErrNilOperand", err)
+	}
+	if _, err := BatchExec(context.Background(), nil); !errors.Is(err, ErrNilDB) {
+		t.Errorf("BatchExec(nil db) err = %v, want ErrNilDB", err)
 	}
 }

@@ -61,6 +61,10 @@ type Dialect interface {
 	// VALUES expression (PostgreSQL yes, SQLite no).
 	supportsDefaultExpr() bool
 
+	// maxBindParams returns the maximum number of bind parameters allowed in a
+	// single statement for this dialect (PostgreSQL 65535, SQLite 32766).
+	maxBindParams() int
+
 	// renderSetOpArm renders one branch of a set operation, wrapping it when
 	// wrap is true so branch-level ORDER BY / LIMIT / OFFSET stay valid SQL.
 	renderSetOpArm(b *builder, arm node, wrap bool)
@@ -119,6 +123,7 @@ func (postgres) requiresConflictTarget() bool     { return true }
 func (postgres) supportsSetOpAll() bool           { return true }
 func (postgres) supportsConflictConstraint() bool { return true }
 func (postgres) supportsDefaultExpr() bool        { return true }
+func (postgres) maxBindParams() int               { return 65535 }
 
 func (postgres) renderSetOpArm(b *builder, arm node, wrap bool) {
 	if !wrap {
@@ -173,6 +178,7 @@ func (sqlite) requiresConflictTarget() bool     { return false }
 func (sqlite) supportsSetOpAll() bool           { return false }
 func (sqlite) supportsConflictConstraint() bool { return false }
 func (sqlite) supportsDefaultExpr() bool        { return false }
+func (sqlite) maxBindParams() int               { return 32766 }
 
 func (sqlite) renderSetOpArm(b *builder, arm node, wrap bool) {
 	if !wrap {

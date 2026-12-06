@@ -122,6 +122,7 @@ func (r *rowNode) toSlice() [][]node {
 
 // insertStmt is the INSERT abstract syntax tree node.
 type insertStmt struct {
+	tableSchema   string
 	tableName     string
 	columns       []string
 	rows          *rowNode
@@ -149,7 +150,7 @@ func (s *insertStmt) render(b *builder) {
 		return
 	}
 	b.writeString("INSERT INTO ")
-	b.writeIdentifier(s.tableName)
+	b.writeTableRef(s.tableSchema, s.tableName)
 
 	if s.defaultValues {
 		b.writeString(" DEFAULT VALUES")
@@ -302,6 +303,9 @@ func (s InsertFinalStep) builder() *insertBuilder {
 func (s InsertFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s InsertFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s InsertFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s InsertFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
+	return s.builder().sqlForQuerier(q)
+}
 
 // Using selects the dialect used by SQL and Execute.
 func (s InsertFinalStep) Using(d Dialect) InsertFinalStep {
@@ -446,8 +450,9 @@ func (s InsertSetStep) DefaultValues() InsertReturningStep {
 
 // insertBuilder implements the copy-on-write state for INSERT statements.
 type insertBuilder struct {
-	stmt    *insertStmt
-	dialect Dialect
+	stmt            *insertStmt
+	dialect         Dialect
+	dialectExplicit bool
 }
 
 // InsertInto begins an INSERT into the given table.
@@ -456,6 +461,7 @@ func InsertInto(t Table) InsertSetStep {
 	if isNilTable(t) {
 		stmt.err = ErrNilTable
 	} else {
+		stmt.tableSchema = tableSchemaOf(t)
 		stmt.tableName = t.TableName()
 	}
 	return wrapInsertSet(&insertBuilder{
@@ -466,8 +472,9 @@ func InsertInto(t Table) InsertSetStep {
 
 func (b *insertBuilder) clone() *insertBuilder {
 	return &insertBuilder{
-		stmt:    b.stmt.clone(),
-		dialect: b.dialect,
+		stmt:            b.stmt.clone(),
+		dialect:         b.dialect,
+		dialectExplicit: b.dialectExplicit,
 	}
 }
 
@@ -652,6 +659,7 @@ func (b *insertBuilder) attachReturning(cols []AnyField) (node, Dialect) {
 func (b *insertBuilder) using(d Dialect) *insertBuilder {
 	cp := b.clone()
 	cp.dialect = d
+	cp.dialectExplicit = d != nil
 	return cp
 }
 
@@ -663,8 +671,15 @@ func (b *insertBuilder) SQLFor(d Dialect) (string, []any, error) {
 	return bld.result()
 }
 
+func (b *insertBuilder) sqlForQuerier(q Querier) (string, []any, error) {
+	d, m := resolveDialectAndMapping(q, b.dialect, b.dialectExplicit)
+	bld := newBuilderWithMapping(d, m)
+	b.stmt.render(bld)
+	return bld.result()
+}
+
 func (b *insertBuilder) execute(ctx context.Context, db Querier) (sql.Result, error) {
-	query, args, err := b.SQL()
+	query, args, err := b.sqlForQuerier(db)
 	if err != nil {
 		return nil, err
 	}

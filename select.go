@@ -164,6 +164,9 @@ func (s SelectFinalStep[R]) SQL() (string, []any, error)   { return s.builder().
 func (s SelectFinalStep[R]) SQLFor(d Dialect) (string, []any, error) {
 	return s.builder().SQLFor(d)
 }
+func (s SelectFinalStep[R]) sqlForQuerier(q Querier) (string, []any, error) {
+	return s.builder().sqlForQuerier(q)
+}
 
 // Using selects the dialect used by SQL and fetch methods.
 func (s SelectFinalStep[R]) Using(d Dialect) SelectFinalStep[R] {
@@ -428,11 +431,12 @@ func (j *joinClause) render(b *builder) {
 // selectBuilder implements the SELECT step chain using copy-on-write cloning so
 // branching a partially built query never mutates earlier variants.
 type selectBuilder[R any] struct {
-	stmt       *selectStmt
-	setOp      *setOpStmt
-	scan       func(*sql.Rows) (R, error)
-	dialect    Dialect
-	hasPending bool
+	stmt            *selectStmt
+	setOp           *setOpStmt
+	scan            func(*sql.Rows) (R, error)
+	dialect         Dialect
+	dialectExplicit bool
+	hasPending      bool
 }
 
 func newSelect[R any](projection []node, scan func(*sql.Rows) (R, error)) SelectFromStep[R] {
@@ -446,11 +450,12 @@ func newSelect[R any](projection []node, scan func(*sql.Rows) (R, error)) Select
 
 func (s *selectBuilder[R]) clone() *selectBuilder[R] {
 	return &selectBuilder[R]{
-		stmt:       s.stmt.clone(),
-		setOp:      s.setOp.clone(),
-		scan:       s.scan,
-		dialect:    s.dialect,
-		hasPending: s.hasPending,
+		stmt:            s.stmt.clone(),
+		setOp:           s.setOp.clone(),
+		scan:            s.scan,
+		dialect:         s.dialect,
+		dialectExplicit: s.dialectExplicit,
+		hasPending:      s.hasPending,
 	}
 }
 
@@ -596,6 +601,7 @@ func (s *selectBuilder[R]) recordErr(err error) {
 func (s *selectBuilder[R]) using(d Dialect) *selectBuilder[R] {
 	cp := s.clone()
 	cp.dialect = d
+	cp.dialectExplicit = d != nil
 	return cp
 }
 
@@ -605,6 +611,13 @@ func (s *selectBuilder[R]) SQL() (string, []any, error) {
 
 func (s *selectBuilder[R]) SQLFor(d Dialect) (string, []any, error) {
 	b := newBuilder(d)
+	s.queryNode().render(b)
+	return b.result()
+}
+
+func (s *selectBuilder[R]) sqlForQuerier(q Querier) (string, []any, error) {
+	d, m := resolveDialectAndMapping(q, s.dialect, s.dialectExplicit)
+	b := newBuilderWithMapping(d, m)
 	s.queryNode().render(b)
 	return b.result()
 }

@@ -25,7 +25,7 @@ func FetchInto[S any](ctx context.Context, db Querier, q Statement) ([]S, error)
 	if isNilNode(q) {
 		return nil, ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,13 @@ func FetchInto[S any](ctx context.Context, db Querier, q Statement) ([]S, error)
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, TranslateError(err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, TranslateError(err)
+	}
+	return out, nil
 }
 
 // FetchOneInto runs the statement and returns a single mapped row. It returns
@@ -65,7 +71,7 @@ func fetchAtMostOneInto[S any](ctx context.Context, db Querier, q Statement) (S,
 	if isNilNode(q) {
 		return zero, false, ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -80,17 +86,20 @@ func fetchAtMostOneInto[S any](ctx context.Context, db Querier, q Statement) (S,
 		return zero, false, err
 	}
 	if !rows.Next() {
-		return zero, false, rows.Err()
+		return zero, false, TranslateError(rows.Err())
 	}
 	first, err := mapper.scan(rows)
 	if err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if rows.Next() {
 		return zero, false, ErrTooManyRows
 	}
 	if err := rows.Err(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
+	}
+	if err := rows.Close(); err != nil {
+		return zero, false, TranslateError(err)
 	}
 	return first, true, nil
 }
@@ -111,7 +120,7 @@ func fetchAnyInto[S any](ctx context.Context, db Querier, q Statement) (S, bool,
 	if isNilNode(q) {
 		return zero, false, ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -126,17 +135,17 @@ func fetchAnyInto[S any](ctx context.Context, db Querier, q Statement) (S, bool,
 		return zero, false, err
 	}
 	if !rows.Next() {
-		return zero, false, rows.Err()
+		return zero, false, TranslateError(rows.Err())
 	}
 	first, err := mapper.scan(rows)
 	if err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if err := rows.Close(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if err := rows.Err(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	return first, true, nil
 }
@@ -148,7 +157,7 @@ func fetchSeqInto[S any](ctx context.Context, db Querier, q Statement) iter.Seq2
 			yield(zero, ErrNilOperand)
 			return
 		}
-		query, args, err := q.SQL()
+		query, args, err := renderForQuerier(db, q)
 		if err != nil {
 			yield(zero, err)
 			return
@@ -176,7 +185,7 @@ func fetchSeqInto[S any](ctx context.Context, db Querier, q Statement) iter.Seq2
 			}
 		}
 		if err := rows.Err(); err != nil {
-			yield(zero, err)
+			yield(zero, TranslateError(err))
 		}
 	}
 }
@@ -254,7 +263,7 @@ func fetchKeyed[K comparable, S any](ctx context.Context, db Querier, q Statemen
 	if isNilNode(q) {
 		return ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return err
 	}
@@ -284,7 +293,10 @@ func fetchKeyed[K comparable, S any](ctx context.Context, db Querier, q Statemen
 		}
 		collect(key, row)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return TranslateError(err)
+	}
+	return TranslateError(rows.Close())
 }
 
 // rowMapper holds the precomputed plan for mapping a result set into the struct

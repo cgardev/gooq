@@ -135,7 +135,7 @@ func Concat(parts ...any) Field[string] {
 
 // NewStringField builds a qualified text column field.
 func NewStringField(base TableImpl, name string) StringField {
-	return stringField{field: field[string]{expr: &columnNode{qualifier: base.Qualifier(), name: name}, name: name}}
+	return stringField{field: field[string]{expr: newColumnNode(base, name), name: name}}
 }
 
 // ilikePredicate renders a case-insensitive LIKE, choosing ILIKE on PostgreSQL
@@ -255,5 +255,5 @@ func (n numericField[T]) Neg() Field[T] {
 
 // NewNumericField builds a qualified numeric column field.
 func NewNumericField[T any](base TableImpl, name string) NumericField[T] {
-	return numericField[T]{field: field[T]{expr: &columnNode{qualifier: base.Qualifier(), name: name}, name: name}}
+	return numericField[T]{field: field[T]{expr: newColumnNode(base, name), name: name}}
 }

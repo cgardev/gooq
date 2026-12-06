@@ -8,11 +8,24 @@ package gooq
 type columnNode struct {
 	qualifier string // table name or table alias; empty for an unqualified column
 	name      string
+	aliased   bool // true when qualifier came from a table alias (must not be rewritten by RenderMapping)
+}
+
+func newColumnNode(base TableImpl, name string) *columnNode {
+	return &columnNode{
+		qualifier: base.Qualifier(),
+		name:      name,
+		aliased:   base.alias != "",
+	}
 }
 
 func (c *columnNode) render(b *builder) {
 	if c.qualifier != "" && !b.unqualifiedCols {
-		b.writeIdentifier(c.qualifier, c.name)
+		q := c.qualifier
+		if !c.aliased {
+			q = b.mapQualifier(q)
+		}
+		b.writeIdentifier(q, c.name)
 		return
 	}
 	b.writeIdentifier(c.name)
