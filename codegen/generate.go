@@ -2,10 +2,13 @@ package codegen
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // Options configures a code generation run.
@@ -39,7 +42,85 @@ const enumsFileName = "enums.gen.go"
 // Generate returns an error when introspection discovers no relations, ensuring
 // that an empty or unreachable schema is reported rather than silently
 // producing no output.
+func validateAllTypeOverrides(overrides map[string]TypeOverride) error {
+	keys := make([]string, 0, len(overrides))
+	for k := range overrides {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if err := ValidateTypeOverride(overrides[k]); err != nil {
+			return fmt.Errorf("type override %q: %w", k, err)
+		}
+	}
+	return nil
+}
+
+// writeFileAtomic writes data to path via a sibling temp file and rename. New
+// files are created with mode 0o666 so the process umask applies cleanly;
+// existing files preserve their current permission bits.
+func writeFileAtomic(path string, data []byte) error {
+	existingPerm, hasExisting := existingFilePerm(path)
+	createPerm := os.FileMode(0o666)
+	if hasExisting {
+		createPerm = 0o600
+	}
+	tmp, tmpPath, err := createTempSibling(path, createPerm)
+	if err != nil {
+		return err
+	}
+	if err := writeAndClose(tmp, data); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if hasExisting {
+		if err := os.Chmod(tmpPath, existingPerm); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func existingFilePerm(path string) (os.FileMode, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, false
+	}
+	return info.Mode().Perm(), true
+}
+
+func createTempSibling(path string, perm os.FileMode) (*os.File, string, error) {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return nil, "", err
+	}
+	tmpPath := filepath.Join(dir, "."+base+"."+hex.EncodeToString(rnd[:])+".tmp")
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, tmpPath, nil
+}
+
+func writeAndClose(f *os.File, data []byte) error {
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 func Generate(ctx context.Context, db *sql.DB, opts Options) ([]string, error) {
+	if err := validateAllTypeOverrides(opts.TypeOverrides); err != nil {
+		return nil, err
+	}
 	schema := opts.Schema
 	if schema == "" {
 		schema = "public"
@@ -69,7 +150,7 @@ func Generate(ctx context.Context, db *sql.DB, opts Options) ([]string, error) {
 	}
 	if enums != "" {
 		path := filepath.Join(opts.OutDir, enumsFileName)
-		if err := os.WriteFile(path, []byte(enums), 0o644); err != nil {
+		if err := writeFileAtomic(path, []byte(enums)); err != nil {
 			return nil, fmt.Errorf("writing %s: %w", path, err)
 		}
 		written = append(written, path)
@@ -82,7 +163,7 @@ func Generate(ctx context.Context, db *sql.DB, opts Options) ([]string, error) {
 		}
 
 		path := filepath.Join(opts.OutDir, table.Name+".gen.go")
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		if err := writeFileAtomic(path, []byte(source)); err != nil {
 			return nil, fmt.Errorf("writing %s: %w", path, err)
 		}
 		written = append(written, path)

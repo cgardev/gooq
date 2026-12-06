@@ -21,9 +21,23 @@ type deleteStmt struct {
 	usingTable string
 	where      node
 	returning  *returningClause
+	err        error
+}
+
+func (s *deleteStmt) clone() *deleteStmt {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.returning = s.returning.clone()
+	return &cp
 }
 
 func (s *deleteStmt) render(b *builder) {
+	if s.err != nil {
+		b.setError(s.err)
+		return
+	}
 	b.writeString("DELETE FROM ")
 	b.writeIdentifier(s.tableName)
 	if s.usingTable != "" {
@@ -85,42 +99,66 @@ type deleteBuilder struct {
 
 // DeleteFrom begins a DELETE from the given table.
 func DeleteFrom(t Table) DeleteWhereStep {
+	stmt := &deleteStmt{}
+	if isNilTable(t) {
+		stmt.err = ErrNilTable
+	} else {
+		stmt.tableName = t.TableName()
+	}
 	return &deleteBuilder{
-		stmt:    &deleteStmt{tableName: t.TableName()},
+		stmt:    stmt,
 		dialect: Postgres(),
+	}
+}
+
+func (b *deleteBuilder) clone() *deleteBuilder {
+	return &deleteBuilder{
+		stmt:    b.stmt.clone(),
+		dialect: b.dialect,
 	}
 }
 
 func (b *deleteBuilder) render(bld *builder) { b.stmt.render(bld) }
 
 func (b *deleteBuilder) UsingTable(t Table) DeleteWhereStep {
-	b.stmt.usingTable = t.TableName()
-	return b
+	cp := b.clone()
+	if isNilTable(t) {
+		cp.stmt.err = ErrNilTable
+		return cp
+	}
+	cp.stmt.usingTable = t.TableName()
+	return cp
 }
 
 func (b *deleteBuilder) Where(c Condition) DeleteConditionStep {
-	b.stmt.where = c
-	return b
+	cp := b.clone()
+	if isNilNode(c) {
+		cp.stmt.err = ErrNilOperand
+		return cp
+	}
+	cp.stmt.where = c
+	return cp
 }
 
-func (b *deleteBuilder) And(c Condition) DeleteConditionStep {
-	b.stmt.where = &boolPredicate{op: "AND", parts: []node{b.stmt.where, c}}
-	return b
+func (b *deleteBuilder) whereBool(op string, c Condition) DeleteConditionStep {
+	cp := b.clone()
+	cp.stmt.where = combineBool(cp.stmt.where, op, c)
+	return cp
 }
 
-func (b *deleteBuilder) Or(c Condition) DeleteConditionStep {
-	b.stmt.where = &boolPredicate{op: "OR", parts: []node{b.stmt.where, c}}
-	return b
-}
+func (b *deleteBuilder) And(c Condition) DeleteConditionStep { return b.whereBool("AND", c) }
+func (b *deleteBuilder) Or(c Condition) DeleteConditionStep  { return b.whereBool("OR", c) }
 
 func (b *deleteBuilder) Returning(cols ...AnyField) DeleteFinalStep {
-	b.stmt.returning = newReturning(cols)
-	return b
+	cp := b.clone()
+	cp.stmt.returning = newReturning(cols)
+	return cp
 }
 
 func (b *deleteBuilder) Using(d Dialect) DeleteFinalStep {
-	b.dialect = d
-	return b
+	cp := b.clone()
+	cp.dialect = d
+	return cp
 }
 
 func (b *deleteBuilder) SQL() (string, []any, error) { return b.SQLFor(b.dialect) }

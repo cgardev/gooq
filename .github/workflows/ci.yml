@@ -73,8 +73,14 @@ jobs:
   # available on ubuntu-latest satisfies this requirement without extra
   # services. It runs independently of the core job.
   integration:
-    name: Integration module
+    name: Integration module (${{ matrix.pg_image }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_image:
+          - postgres:18-alpine
+          - postgres:17-alpine
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -96,4 +102,7 @@ jobs:
 
       - name: Run integration tests
         # testcontainers launches PostgreSQL through the runner's Docker daemon.
+        env:
+          GOOQ_PG_IMAGE: ${{ matrix.pg_image }}
+          GOOQ_REQUIRE_PG: "1"
         run: go -C integration test ./... -count=1

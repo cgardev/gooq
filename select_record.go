@@ -12,7 +12,7 @@ import "database/sql"
 func Select1[T1 any](f1 Field[T1]) SelectFromStep[Record1[T1]] {
 	return newSelect([]node{f1}, func(rows *sql.Rows) (Record1[T1], error) {
 		var r Record1[T1]
-		err := rows.Scan(&r.V1)
+		err := scanRow(rows, &r.V1)
 		return r, err
 	})
 }
@@ -21,7 +21,7 @@ func Select1[T1 any](f1 Field[T1]) SelectFromStep[Record1[T1]] {
 func Select2[T1, T2 any](f1 Field[T1], f2 Field[T2]) SelectFromStep[Record2[T1, T2]] {
 	return newSelect([]node{f1, f2}, func(rows *sql.Rows) (Record2[T1, T2], error) {
 		var r Record2[T1, T2]
-		err := rows.Scan(&r.V1, &r.V2)
+		err := scanRow(rows, &r.V1, &r.V2)
 		return r, err
 	})
 }
@@ -30,7 +30,7 @@ func Select2[T1, T2 any](f1 Field[T1], f2 Field[T2]) SelectFromStep[Record2[T1, 
 func Select3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) SelectFromStep[Record3[T1, T2, T3]] {
 	return newSelect([]node{f1, f2, f3}, func(rows *sql.Rows) (Record3[T1, T2, T3], error) {
 		var r Record3[T1, T2, T3]
-		err := rows.Scan(&r.V1, &r.V2, &r.V3)
+		err := scanRow(rows, &r.V1, &r.V2, &r.V3)
 		return r, err
 	})
 }
@@ -39,7 +39,7 @@ func Select3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) SelectFro
 func Select4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) SelectFromStep[Record4[T1, T2, T3, T4]] {
 	return newSelect([]node{f1, f2, f3, f4}, func(rows *sql.Rows) (Record4[T1, T2, T3, T4], error) {
 		var r Record4[T1, T2, T3, T4]
-		err := rows.Scan(&r.V1, &r.V2, &r.V3, &r.V4)
+		err := scanRow(rows, &r.V1, &r.V2, &r.V3, &r.V4)
 		return r, err
 	})
 }
@@ -48,7 +48,7 @@ func Select4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Fi
 func Select5[T1, T2, T3, T4, T5 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) SelectFromStep[Record5[T1, T2, T3, T4, T5]] {
 	return newSelect([]node{f1, f2, f3, f4, f5}, func(rows *sql.Rows) (Record5[T1, T2, T3, T4, T5], error) {
 		var r Record5[T1, T2, T3, T4, T5]
-		err := rows.Scan(&r.V1, &r.V2, &r.V3, &r.V4, &r.V5)
+		err := scanRow(rows, &r.V1, &r.V2, &r.V3, &r.V4, &r.V5)
 		return r, err
 	})
 }

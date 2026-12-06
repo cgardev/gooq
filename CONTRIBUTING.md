@@ -7,7 +7,7 @@ changes.
 
 ## Prerequisites
 
-- **Go 1.26 or newer.** The module targets the version declared in `go.mod`.
+- **Go 1.27 or newer.** The module targets the version declared in `go.mod`.
 - **Docker.** Required only for the PostgreSQL integration tests. The integration
   suite starts a real PostgreSQL container; without Docker you can still run the
   remaining tests by passing the `-short` flag (see below).

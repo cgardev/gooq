@@ -103,7 +103,7 @@ func generateSelects() string {
 		fmt.Fprintf(&b, "\treturn newSelect([]node{%s}, func(rows *sql.Rows) (%s, error) {\n",
 			strings.Join(fields, ", "), record)
 		fmt.Fprintf(&b, "\t\tvar r %s\n", record)
-		fmt.Fprintf(&b, "\t\terr := rows.Scan(%s)\n", strings.Join(scans, ", "))
+		fmt.Fprintf(&b, "\t\terr := scanRow(rows, %s)\n", strings.Join(scans, ", "))
 		b.WriteString("\t\treturn r, err\n\t})\n}\n\n")
 	}
 	return b.String()

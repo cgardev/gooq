@@ -33,17 +33,85 @@ type rawValueNode struct {
 	args []any
 }
 
-func (r *rawValueNode) render(b *builder) {
-	segments := strings.Split(r.sql, "?")
-	for i, segment := range segments {
-		b.writeString(segment)
-		// A placeholder sits between every pair of adjacent segments. Bind the
-		// next argument when one remains; otherwise leave the marker position
-		// empty so a mismatch does not panic.
-		if i < len(segments)-1 {
-			if i < len(r.args) {
-				b.bind(r.args[i])
-			}
+func skipDollarQuoted(sql string, i int) int {
+	if sql[i] != '$' {
+		return i
+	}
+	end := strings.IndexByte(sql[i+1:], '$')
+	if end < 0 {
+		return i
+	}
+	tag := sql[i : i+end+2]
+	for k := 1; k < len(tag)-1; k++ {
+		c := tag[k]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return i
 		}
 	}
+	if closeIdx := strings.Index(sql[i+len(tag):], tag); closeIdx >= 0 {
+		return i + len(tag) + closeIdx + len(tag)
+	}
+	return len(sql)
+}
+
+func skipSQLQuotedOrComment(sql string, i int) int {
+	n := len(sql)
+	c := sql[i]
+	if c == '\'' || c == '"' {
+		for j := i + 1; j < n; j++ {
+			if sql[j] == c {
+				if j+1 < n && sql[j+1] == c {
+					j++
+					continue
+				}
+				return j + 1
+			}
+		}
+		return n
+	}
+	if c == '$' {
+		return skipDollarQuoted(sql, i)
+	}
+	if c == '-' && i+1 < n && sql[i+1] == '-' {
+		if nl := strings.IndexByte(sql[i+2:], '\n'); nl >= 0 {
+			return i + 2 + nl + 1
+		}
+		return n
+	}
+	if c == '/' && i+1 < n && sql[i+1] == '*' {
+		if end := strings.Index(sql[i+2:], "*/"); end >= 0 {
+			return i + 2 + end + 2
+		}
+		return n
+	}
+	return i
+}
+
+func (r *rawValueNode) render(b *builder) {
+	argIdx := 0
+	segStart := 0
+	for i := 0; i < len(r.sql); {
+		if next := skipSQLQuotedOrComment(r.sql, i); next != i {
+			i = next
+			continue
+		}
+		if r.sql[i] != '?' {
+			i++
+			continue
+		}
+		b.writeString(r.sql[segStart:i])
+		if argIdx >= len(r.args) {
+			b.setError(ErrRawArgMismatch)
+			return
+		}
+		b.bind(r.args[argIdx])
+		argIdx++
+		i++
+		segStart = i
+	}
+	if argIdx != len(r.args) {
+		b.setError(ErrRawArgMismatch)
+		return
+	}
+	b.writeString(r.sql[segStart:])
 }

@@ -1,6 +1,7 @@
 package gooq
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"reflect"
 	"strings"
@@ -96,11 +97,42 @@ func ValueAt[T any](r Record, i int) (T, error) {
 // Anything else is an error rather than a silent reflect conversion, because
 // reflect would, for example, turn an integer into the string of its code
 // point instead of its decimal representation.
+// unwrapSQLNull unwraps database/sql nullable wrappers (via driver.Valuer) so
+// Value[T] and ValueAt[T] yield the inner value or zero on SQL NULL.
+func unwrapSQLNull(value any) (any, bool) {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() {
+		return nil, true
+	}
+	if rv.Kind() == reflect.Pointer {
+		return value, rv.IsNil()
+	}
+	if rv.Kind() == reflect.Struct && rv.Type().PkgPath() == "database/sql" && strings.HasPrefix(rv.Type().Name(), "Null") {
+		if valuer, ok := value.(driver.Valuer); ok {
+			dv, err := valuer.Value()
+			if err == nil {
+				return dv, dv == nil
+			}
+		}
+	}
+	return value, false
+}
+
 func convertRecordValue[T any](value any, position string) (T, error) {
 	var zero T
 	if value == nil {
 		return zero, nil
 	}
+	if targetType := reflect.TypeFor[T](); targetType != nil && targetType.Kind() != reflect.Interface {
+		if typed, ok := value.(T); ok {
+			return typed, nil
+		}
+	}
+	unwrapped, isNull := unwrapSQLNull(value)
+	if isNull {
+		return zero, nil
+	}
+	value = unwrapped
 	if typed, ok := value.(T); ok {
 		return typed, nil
 	}
@@ -109,7 +141,7 @@ func convertRecordValue[T any](value any, position string) (T, error) {
 			return converted, nil
 		}
 	}
-	targetType := reflect.TypeOf(zero)
+	targetType := reflect.TypeFor[T]()
 	if targetType != nil && isNumericKind(targetType.Kind()) {
 		source := reflect.ValueOf(value)
 		if isNumericKind(source.Kind()) && source.Type().ConvertibleTo(targetType) {

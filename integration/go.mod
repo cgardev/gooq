@@ -5,7 +5,7 @@
 // module is wired in through the replace directive below.
 module github.com/cgardev/gooq/integration
 
-go 1.26.3
+go 1.27
 
 require (
 	github.com/cgardev/gooq v0.0.0-00010101000000-000000000000

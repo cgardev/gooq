@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"io"
 	"sync"
 )
@@ -32,10 +31,14 @@ type fakeResponse struct {
 }
 
 var (
-	fakeMu        sync.Mutex
-	fakeResponses []fakeResponse // FIFO queue consumed by successive queries
-	fakeLastQuery string         // last SQL seen by the driver
-	fakeLastArgs  []driver.Value // last argument list seen by the driver
+	fakeMu          sync.Mutex
+	fakeResponses   []fakeResponse // FIFO queue consumed by successive queries
+	fakeLastQuery   string         // last SQL seen by the driver
+	fakeLastArgs    []driver.Value // last argument list seen by the driver
+	fakeTxCommitted int
+	fakeTxRolled    int
+	fakeBeginErr    error
+	fakeRollbackErr error
 )
 
 // queueRows enqueues a canned result set for the next query.
@@ -52,6 +55,10 @@ func resetFake() {
 	fakeResponses = nil
 	fakeLastQuery = ""
 	fakeLastArgs = nil
+	fakeTxCommitted = 0
+	fakeTxRolled = 0
+	fakeBeginErr = nil
+	fakeRollbackErr = nil
 }
 
 func lastQuery() (string, []driver.Value) {
@@ -69,7 +76,28 @@ type fakeConn struct{}
 func (*fakeConn) Prepare(query string) (driver.Stmt, error) { return &fakeStmt{}, nil }
 func (*fakeConn) Close() error                              { return nil }
 func (*fakeConn) Begin() (driver.Tx, error) {
-	return nil, errors.New("gooqfake: transactions unsupported")
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	if fakeBeginErr != nil {
+		return nil, fakeBeginErr
+	}
+	return &fakeTx{}, nil
+}
+
+type fakeTx struct{}
+
+func (*fakeTx) Commit() error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	fakeTxCommitted++
+	return nil
+}
+
+func (*fakeTx) Rollback() error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	fakeTxRolled++
+	return fakeRollbackErr
 }
 
 func namedToValues(named []driver.NamedValue) []driver.Value {
