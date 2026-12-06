@@ -577,56 +577,11 @@ func (s *selectBuilder[R]) SQLFor(d Dialect) (string, []any, error) {
 }
 
 func (s *selectBuilder[R]) fetch(ctx context.Context, db Querier) ([]R, error) {
-	query, args, err := s.SQL()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []R
-	for rows.Next() {
-		r, err := s.scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return fetchRows(ctx, db, s, s.scan)
 }
 
-// fetchAtMostOne executes the query and stops after the second row so
-// single-row fetches fail fast with ErrTooManyRows without buffering the entire
-// result set.
 func (s *selectBuilder[R]) fetchAtMostOne(ctx context.Context, db Querier) (R, bool, error) {
-	var zero R
-	query, args, err := s.SQL()
-	if err != nil {
-		return zero, false, err
-	}
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return zero, false, err
-	}
-	defer rows.Close()
-
-	if !rows.Next() {
-		return zero, false, rows.Err()
-	}
-	first, err := s.scan(rows)
-	if err != nil {
-		return zero, false, err
-	}
-	if rows.Next() {
-		return zero, false, ErrTooManyRows
-	}
-	if err := rows.Err(); err != nil {
-		return zero, false, err
-	}
-	return first, true, nil
+	return fetchAtMostOneRows(ctx, db, s, s.scan)
 }
 
 func (s *selectBuilder[R]) fetchOne(ctx context.Context, db Querier) (R, error) {

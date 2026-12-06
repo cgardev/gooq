@@ -7,17 +7,12 @@ import (
 )
 
 // ErrUsingUnsupported is recorded when a DELETE ... USING clause is rendered for
-// a dialect that does not support it. Only PostgreSQL supports DELETE ... USING;
-// SQLite does not.
+// a dialect that does not support it (SQLite).
 var ErrUsingUnsupported = errors.New("gooq: DELETE ... USING is not supported by this dialect")
 
 // deleteStmt is the DELETE abstract syntax tree node.
 type deleteStmt struct {
-	tableName string
-	// usingTable, when set, names a further table joined into the DELETE through
-	// a USING clause ("DELETE FROM t USING other WHERE ..."). Only PostgreSQL
-	// supports DELETE ... USING; SQLite has no such clause, so rendering it for
-	// the SQLite dialect records ErrUsingUnsupported.
+	tableName  string
 	usingTable string
 	where      node
 	returning  *returningClause
@@ -57,41 +52,117 @@ func (s *deleteStmt) render(b *builder) {
 	}
 }
 
-// DeleteWhereStep is the entry state after DELETE FROM table.
-type DeleteWhereStep interface {
-	DeleteReturningStep
-	Where(c Condition) DeleteConditionStep
-	// UsingTable joins a further table into the DELETE through a USING clause,
-	// rendered before WHERE. Only PostgreSQL supports DELETE ... USING; the
-	// SQLite dialect records ErrUsingUnsupported. This clause is named
-	// UsingTable rather than Using because Using is reserved on the terminal
-	// step for selecting the rendering dialect.
-	UsingTable(t Table) DeleteWhereStep
-}
-
-// DeleteConditionStep allows extending the WHERE predicate.
-type DeleteConditionStep interface {
-	DeleteReturningStep
-	And(c Condition) DeleteConditionStep
-	Or(c Condition) DeleteConditionStep
+// DeleteFinalStep is the terminal state of a DELETE statement.
+type DeleteFinalStep struct {
+	b *deleteBuilder
 }
 
 // DeleteReturningStep allows a RETURNING clause before terminal execution.
-type DeleteReturningStep interface {
+type DeleteReturningStep struct {
 	DeleteFinalStep
-	Returning(cols ...AnyField) DeleteFinalStep
 }
 
-// DeleteFinalStep is the terminal state.
-type DeleteFinalStep interface {
-	node
-	SQL() (string, []any, error)
-	SQLFor(d Dialect) (string, []any, error)
-	Using(d Dialect) DeleteFinalStep
-	Execute(ctx context.Context, db Querier) (sql.Result, error)
+// DeleteConditionStep allows extending the WHERE predicate.
+type DeleteConditionStep struct {
+	DeleteReturningStep
 }
 
-// deleteBuilder implements the entire DELETE step chain.
+// DeleteWhereStep is the entry state after DELETE FROM table.
+type DeleteWhereStep struct {
+	DeleteReturningStep
+}
+
+func wrapDeleteFinal(b *deleteBuilder) DeleteFinalStep { return DeleteFinalStep{b: b} }
+func wrapDeleteReturning(b *deleteBuilder) DeleteReturningStep {
+	return DeleteReturningStep{DeleteFinalStep: wrapDeleteFinal(b)}
+}
+func wrapDeleteCondition(b *deleteBuilder) DeleteConditionStep {
+	return DeleteConditionStep{DeleteReturningStep: wrapDeleteReturning(b)}
+}
+func wrapDeleteWhere(b *deleteBuilder) DeleteWhereStep {
+	return DeleteWhereStep{DeleteReturningStep: wrapDeleteReturning(b)}
+}
+
+func nilDeleteBuilder() *deleteBuilder {
+	return &deleteBuilder{stmt: &deleteStmt{err: ErrNilOperand}, dialect: Postgres()}
+}
+
+func (s DeleteFinalStep) builder() *deleteBuilder {
+	if s.b == nil {
+		return nilDeleteBuilder()
+	}
+	return s.b
+}
+
+func (s DeleteFinalStep) render(b *builder)                       { s.builder().render(b) }
+func (s DeleteFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
+func (s DeleteFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+
+// Using selects the dialect used by SQL and Execute.
+func (s DeleteFinalStep) Using(d Dialect) DeleteFinalStep {
+	return wrapDeleteFinal(s.builder().using(d))
+}
+
+// Execute runs the DELETE statement via ExecContext.
+func (s DeleteFinalStep) Execute(ctx context.Context, db Querier) (sql.Result, error) {
+	return s.builder().execute(ctx, db)
+}
+
+// Returning adds a dynamic RETURNING clause producing Record rows.
+func (s DeleteReturningStep) Returning(cols ...AnyField) ReturningStep[Record] {
+	return makeReturningDynamic(s.builder().attachReturning, cols)
+}
+
+// Returning1 adds a typed 1-column RETURNING clause.
+func (s DeleteReturningStep) Returning1[T1 any](f1 Field[T1]) ReturningStep[Record1[T1]] {
+	return makeReturning1(s.builder().attachReturning, f1)
+}
+
+// Returning2 adds a typed 2-column RETURNING clause.
+func (s DeleteReturningStep) Returning2[T1, T2 any](f1 Field[T1], f2 Field[T2]) ReturningStep[Record2[T1, T2]] {
+	return makeReturning2(s.builder().attachReturning, f1, f2)
+}
+
+// Returning3 adds a typed 3-column RETURNING clause.
+func (s DeleteReturningStep) Returning3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) ReturningStep[Record3[T1, T2, T3]] {
+	return makeReturning3(s.builder().attachReturning, f1, f2, f3)
+}
+
+// Returning4 adds a typed 4-column RETURNING clause.
+func (s DeleteReturningStep) Returning4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
+	return makeReturning4(s.builder().attachReturning, f1, f2, f3, f4)
+}
+
+// Returning5 adds a typed 5-column RETURNING clause.
+func (s DeleteReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
+	return makeReturning5(s.builder().attachReturning, f1, f2, f3, f4, f5)
+}
+
+// Returning6 adds a typed 6-column RETURNING clause.
+func (s DeleteReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5], f6 Field[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
+	return makeReturning6(s.builder().attachReturning, f1, f2, f3, f4, f5, f6)
+}
+
+// And extends the WHERE predicate with a logical AND.
+func (s DeleteConditionStep) And(c Condition) DeleteConditionStep {
+	return wrapDeleteCondition(s.builder().whereBool("AND", c))
+}
+
+// Or extends the WHERE predicate with a logical OR.
+func (s DeleteConditionStep) Or(c Condition) DeleteConditionStep {
+	return wrapDeleteCondition(s.builder().whereBool("OR", c))
+}
+
+// UsingTable joins a further table into the DELETE through a USING clause.
+func (s DeleteWhereStep) UsingTable(t Table) DeleteWhereStep {
+	return wrapDeleteWhere(s.builder().usingTable(t))
+}
+
+// Where sets the WHERE predicate of the DELETE statement.
+func (s DeleteWhereStep) Where(c Condition) DeleteConditionStep {
+	return wrapDeleteCondition(s.builder().where(c))
+}
+
 type deleteBuilder struct {
 	stmt    *deleteStmt
 	dialect Dialect
@@ -105,10 +176,10 @@ func DeleteFrom(t Table) DeleteWhereStep {
 	} else {
 		stmt.tableName = t.TableName()
 	}
-	return &deleteBuilder{
+	return wrapDeleteWhere(&deleteBuilder{
 		stmt:    stmt,
 		dialect: Postgres(),
-	}
+	})
 }
 
 func (b *deleteBuilder) clone() *deleteBuilder {
@@ -120,7 +191,7 @@ func (b *deleteBuilder) clone() *deleteBuilder {
 
 func (b *deleteBuilder) render(bld *builder) { b.stmt.render(bld) }
 
-func (b *deleteBuilder) UsingTable(t Table) DeleteWhereStep {
+func (b *deleteBuilder) usingTable(t Table) *deleteBuilder {
 	cp := b.clone()
 	if isNilTable(t) {
 		cp.stmt.err = ErrNilTable
@@ -130,7 +201,7 @@ func (b *deleteBuilder) UsingTable(t Table) DeleteWhereStep {
 	return cp
 }
 
-func (b *deleteBuilder) Where(c Condition) DeleteConditionStep {
+func (b *deleteBuilder) where(c Condition) *deleteBuilder {
 	cp := b.clone()
 	if isNilNode(c) {
 		cp.stmt.err = ErrNilOperand
@@ -140,22 +211,19 @@ func (b *deleteBuilder) Where(c Condition) DeleteConditionStep {
 	return cp
 }
 
-func (b *deleteBuilder) whereBool(op string, c Condition) DeleteConditionStep {
+func (b *deleteBuilder) whereBool(op string, c Condition) *deleteBuilder {
 	cp := b.clone()
 	cp.stmt.where = combineBool(cp.stmt.where, op, c)
 	return cp
 }
 
-func (b *deleteBuilder) And(c Condition) DeleteConditionStep { return b.whereBool("AND", c) }
-func (b *deleteBuilder) Or(c Condition) DeleteConditionStep  { return b.whereBool("OR", c) }
-
-func (b *deleteBuilder) Returning(cols ...AnyField) DeleteFinalStep {
+func (b *deleteBuilder) attachReturning(cols []AnyField) (node, Dialect) {
 	cp := b.clone()
 	cp.stmt.returning = newReturning(cols)
-	return cp
+	return cp, cp.dialect
 }
 
-func (b *deleteBuilder) Using(d Dialect) DeleteFinalStep {
+func (b *deleteBuilder) using(d Dialect) *deleteBuilder {
 	cp := b.clone()
 	cp.dialect = d
 	return cp
@@ -169,7 +237,7 @@ func (b *deleteBuilder) SQLFor(d Dialect) (string, []any, error) {
 	return bld.result()
 }
 
-func (b *deleteBuilder) Execute(ctx context.Context, db Querier) (sql.Result, error) {
+func (b *deleteBuilder) execute(ctx context.Context, db Querier) (sql.Result, error) {
 	query, args, err := b.SQL()
 	if err != nil {
 		return nil, err

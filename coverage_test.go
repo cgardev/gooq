@@ -20,7 +20,7 @@ func TestErrEmptyInsert(t *testing.T) {
 	})
 
 	t.Run("empty insert errors", func(t *testing.T) {
-		_, _, err := InsertInto(Book).(*insertBuilder).SQL()
+		_, _, err := InsertInto(Book).b.SQL()
 		if !errors.Is(err, ErrEmptyInsert) {
 			t.Fatalf("err = %v, want ErrEmptyInsert", err)
 		}
