@@ -67,3 +67,40 @@ var ErrDefaultExprUnsupported = errors.New("gooq: DEFAULT column expression is n
 // ErrConflictingInsertSource is recorded when both VALUES rows and a SELECT
 // source are attached to the same INSERT statement.
 var ErrConflictingInsertSource = errors.New("gooq: INSERT cannot combine VALUES rows with a SELECT source")
+
+// ErrNilDB is returned when a *DB or transaction helper is invoked with a nil
+// database or Querier.
+var ErrNilDB = errors.New("gooq: database handle must not be nil")
+
+// ErrNestedTxOptions is returned when non-nil sql.TxOptions are supplied to a
+// nested transaction (SAVEPOINT), because SQL savepoints cannot change the
+// enclosing transaction's isolation level or read-only mode.
+var ErrNestedTxOptions = errors.New("gooq: nested savepoint transactions cannot override sql.TxOptions")
+
+// ErrInvalidChunkSize is returned by BulkInsert when a non-positive chunk size
+// is configured.
+var ErrInvalidChunkSize = errors.New("gooq: bulk insert chunk size must be positive")
+
+// ErrUniqueViolation is returned when the database reports a UNIQUE or PRIMARY
+// KEY constraint violation (PostgreSQL 23505, SQLite 2067/1555/2579).
+var ErrUniqueViolation = errors.New("gooq: unique constraint violation")
+
+// ErrForeignKeyViolation is returned when the database reports a FOREIGN KEY
+// constraint violation (PostgreSQL 23503, SQLite 787).
+var ErrForeignKeyViolation = errors.New("gooq: foreign key constraint violation")
+
+// ErrNotNullViolation is returned when the database reports a NOT NULL
+// constraint violation (PostgreSQL 23502, SQLite 1299).
+var ErrNotNullViolation = errors.New("gooq: not-null constraint violation")
+
+// ErrCheckViolation is returned when the database reports a CHECK constraint
+// violation (PostgreSQL 23514, SQLite 275).
+var ErrCheckViolation = errors.New("gooq: check constraint violation")
+
+// ErrSerializationFailure is returned when the database reports a serialization
+// failure or lock contention (PostgreSQL 40001, SQLite BUSY/LOCKED).
+var ErrSerializationFailure = errors.New("gooq: serialization failure")
+
+// ErrDeadlock is returned when the database reports a deadlock (PostgreSQL
+// 40P01).
+var ErrDeadlock = errors.New("gooq: deadlock detected")
