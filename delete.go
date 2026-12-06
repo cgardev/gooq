@@ -12,11 +12,13 @@ var ErrUsingUnsupported = errors.New("gooq: DELETE ... USING is not supported by
 
 // deleteStmt is the DELETE abstract syntax tree node.
 type deleteStmt struct {
-	tableName  string
-	usingTable string
-	where      node
-	returning  *returningClause
-	err        error
+	tableSchema string
+	tableName   string
+	usingSchema string
+	usingTable  string
+	where       node
+	returning   *returningClause
+	err         error
 }
 
 func (s *deleteStmt) clone() *deleteStmt {
@@ -34,14 +36,14 @@ func (s *deleteStmt) render(b *builder) {
 		return
 	}
 	b.writeString("DELETE FROM ")
-	b.writeIdentifier(s.tableName)
+	b.writeTableRef(s.tableSchema, s.tableName)
 	if s.usingTable != "" {
 		if !b.dialect.supportsDeleteUsing() {
 			b.setError(ErrUsingUnsupported)
 			return
 		}
 		b.writeString(" USING ")
-		b.writeIdentifier(s.usingTable)
+		b.writeTableRef(s.usingSchema, s.usingTable)
 	}
 	if s.where != nil {
 		b.writeString(" WHERE ")
@@ -97,6 +99,9 @@ func (s DeleteFinalStep) builder() *deleteBuilder {
 func (s DeleteFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s DeleteFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s DeleteFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s DeleteFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
+	return s.builder().sqlForQuerier(q)
+}
 
 // Using selects the dialect used by SQL and Execute.
 func (s DeleteFinalStep) Using(d Dialect) DeleteFinalStep {
@@ -164,8 +169,9 @@ func (s DeleteWhereStep) Where(c Condition) DeleteConditionStep {
 }
 
 type deleteBuilder struct {
-	stmt    *deleteStmt
-	dialect Dialect
+	stmt            *deleteStmt
+	dialect         Dialect
+	dialectExplicit bool
 }
 
 // DeleteFrom begins a DELETE from the given table.
@@ -174,6 +180,7 @@ func DeleteFrom(t Table) DeleteWhereStep {
 	if isNilTable(t) {
 		stmt.err = ErrNilTable
 	} else {
+		stmt.tableSchema = tableSchemaOf(t)
 		stmt.tableName = t.TableName()
 	}
 	return wrapDeleteWhere(&deleteBuilder{
@@ -184,8 +191,9 @@ func DeleteFrom(t Table) DeleteWhereStep {
 
 func (b *deleteBuilder) clone() *deleteBuilder {
 	return &deleteBuilder{
-		stmt:    b.stmt.clone(),
-		dialect: b.dialect,
+		stmt:            b.stmt.clone(),
+		dialect:         b.dialect,
+		dialectExplicit: b.dialectExplicit,
 	}
 }
 
@@ -197,6 +205,7 @@ func (b *deleteBuilder) usingTable(t Table) *deleteBuilder {
 		cp.stmt.err = ErrNilTable
 		return cp
 	}
+	cp.stmt.usingSchema = tableSchemaOf(t)
 	cp.stmt.usingTable = t.TableName()
 	return cp
 }
@@ -226,6 +235,7 @@ func (b *deleteBuilder) attachReturning(cols []AnyField) (node, Dialect) {
 func (b *deleteBuilder) using(d Dialect) *deleteBuilder {
 	cp := b.clone()
 	cp.dialect = d
+	cp.dialectExplicit = d != nil
 	return cp
 }
 
@@ -237,8 +247,15 @@ func (b *deleteBuilder) SQLFor(d Dialect) (string, []any, error) {
 	return bld.result()
 }
 
+func (b *deleteBuilder) sqlForQuerier(q Querier) (string, []any, error) {
+	d, m := resolveDialectAndMapping(q, b.dialect, b.dialectExplicit)
+	bld := newBuilderWithMapping(d, m)
+	b.stmt.render(bld)
+	return bld.result()
+}
+
 func (b *deleteBuilder) execute(ctx context.Context, db Querier) (sql.Result, error) {
-	query, args, err := b.SQL()
+	query, args, err := b.sqlForQuerier(db)
 	if err != nil {
 		return nil, err
 	}

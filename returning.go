@@ -7,7 +7,7 @@ import (
 )
 
 func fetchRows[R any](ctx context.Context, db Querier, q Statement, scan func(*sql.Rows) (R, error)) ([]R, error) {
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func fetchRows[R any](ctx context.Context, db Querier, q Statement, scan func(*s
 
 func fetchAtMostOneRows[R any](ctx context.Context, db Querier, q Statement, scan func(*sql.Rows) (R, error)) (R, bool, error) {
 	var zero R
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -60,9 +60,10 @@ func fetchAtMostOneRows[R any](ctx context.Context, db Querier, q Statement, sca
 // with a RETURNING clause. It satisfies Statement and exposes both Execute and
 // the full fluent fetch surface over the returned row type R.
 type ReturningStep[R any] struct {
-	stmt    node
-	dialect Dialect
-	scan    func(*sql.Rows) (R, error)
+	stmt            node
+	dialect         Dialect
+	dialectExplicit bool
+	scan            func(*sql.Rows) (R, error)
 }
 
 func (r ReturningStep[R]) render(b *builder) {
@@ -77,6 +78,7 @@ func (r ReturningStep[R]) render(b *builder) {
 func (r ReturningStep[R]) Using(d Dialect) ReturningStep[R] {
 	cp := r
 	cp.dialect = d
+	cp.dialectExplicit = d != nil
 	return cp
 }
 
@@ -92,9 +94,16 @@ func (r ReturningStep[R]) SQLFor(d Dialect) (string, []any, error) {
 	return b.result()
 }
 
+func (r ReturningStep[R]) sqlForQuerier(q Querier) (string, []any, error) {
+	d, m := resolveDialectAndMapping(q, r.dialect, r.dialectExplicit)
+	b := newBuilderWithMapping(d, m)
+	r.render(b)
+	return b.result()
+}
+
 // Execute runs the statement via ExecContext, discarding returned rows.
 func (r ReturningStep[R]) Execute(ctx context.Context, db Querier) (sql.Result, error) {
-	query, args, err := r.SQL()
+	query, args, err := r.sqlForQuerier(db)
 	if err != nil {
 		return nil, err
 	}

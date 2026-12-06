@@ -12,7 +12,7 @@ type columnNode struct {
 
 func (c *columnNode) render(b *builder) {
 	if c.qualifier != "" && !b.unqualifiedCols {
-		b.writeIdentifier(c.qualifier, c.name)
+		b.writeIdentifier(b.mapQualifier(c.qualifier), c.name)
 		return
 	}
 	b.writeIdentifier(c.name)

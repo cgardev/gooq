@@ -7,8 +7,10 @@ import (
 
 // updateStmt is the UPDATE abstract syntax tree node.
 type updateStmt struct {
+	tableSchema string
 	tableName   string
 	assignments []node
+	fromSchema  string
 	fromTable   string
 	where       node
 	returning   *returningClause
@@ -35,12 +37,12 @@ func (s *updateStmt) render(b *builder) {
 		return
 	}
 	b.writeString("UPDATE ")
-	b.writeIdentifier(s.tableName)
+	b.writeTableRef(s.tableSchema, s.tableName)
 	b.writeString(" SET ")
 	renderList(b, s.assignments)
 	if s.fromTable != "" {
 		b.writeString(" FROM ")
-		b.writeIdentifier(s.fromTable)
+		b.writeTableRef(s.fromSchema, s.fromTable)
 	}
 	if s.where != nil {
 		b.writeString(" WHERE ")
@@ -111,6 +113,9 @@ func (s UpdateFinalStep) builder() *updateBuilder {
 func (s UpdateFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s UpdateFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s UpdateFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s UpdateFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
+	return s.builder().sqlForQuerier(q)
+}
 
 // Using selects the dialect used by SQL and Execute.
 func (s UpdateFinalStep) Using(d Dialect) UpdateFinalStep {
@@ -191,8 +196,9 @@ func (s UpdateSetStep) Set(a Assignment) UpdateSetMoreStep {
 }
 
 type updateBuilder struct {
-	stmt    *updateStmt
-	dialect Dialect
+	stmt            *updateStmt
+	dialect         Dialect
+	dialectExplicit bool
 }
 
 // Update begins an UPDATE of the given table.
@@ -201,6 +207,7 @@ func Update(t Table) UpdateSetStep {
 	if isNilTable(t) {
 		stmt.err = ErrNilTable
 	} else {
+		stmt.tableSchema = tableSchemaOf(t)
 		stmt.tableName = t.TableName()
 	}
 	return wrapUpdateSet(&updateBuilder{
@@ -211,8 +218,9 @@ func Update(t Table) UpdateSetStep {
 
 func (b *updateBuilder) clone() *updateBuilder {
 	return &updateBuilder{
-		stmt:    b.stmt.clone(),
-		dialect: b.dialect,
+		stmt:            b.stmt.clone(),
+		dialect:         b.dialect,
+		dialectExplicit: b.dialectExplicit,
 	}
 }
 
@@ -234,6 +242,7 @@ func (b *updateBuilder) from(t Table) *updateBuilder {
 		cp.stmt.err = ErrNilTable
 		return cp
 	}
+	cp.stmt.fromSchema = tableSchemaOf(t)
 	cp.stmt.fromTable = t.TableName()
 	return cp
 }
@@ -263,6 +272,7 @@ func (b *updateBuilder) attachReturning(cols []AnyField) (node, Dialect) {
 func (b *updateBuilder) using(d Dialect) *updateBuilder {
 	cp := b.clone()
 	cp.dialect = d
+	cp.dialectExplicit = d != nil
 	return cp
 }
 
@@ -274,8 +284,15 @@ func (b *updateBuilder) SQLFor(d Dialect) (string, []any, error) {
 	return bld.result()
 }
 
+func (b *updateBuilder) sqlForQuerier(q Querier) (string, []any, error) {
+	d, m := resolveDialectAndMapping(q, b.dialect, b.dialectExplicit)
+	bld := newBuilderWithMapping(d, m)
+	b.stmt.render(bld)
+	return bld.result()
+}
+
 func (b *updateBuilder) execute(ctx context.Context, db Querier) (sql.Result, error) {
-	query, args, err := b.SQL()
+	query, args, err := b.sqlForQuerier(db)
 	if err != nil {
 		return nil, err
 	}

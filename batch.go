@@ -18,7 +18,14 @@ func BatchExec(ctx context.Context, db Querier, steps ...interface {
 		if isNilInterface(step) {
 			return results, ErrNilOperand
 		}
-		query, args, err := step.SQL()
+		var query string
+		var args []any
+		var err error
+		if qs, ok := step.(querierStatement); ok {
+			query, args, err = qs.sqlForQuerier(db)
+		} else {
+			query, args, err = step.SQL()
+		}
 		if err != nil {
 			return results, err
 		}

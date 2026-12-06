@@ -8,6 +8,7 @@ import "strings"
 // numbering always matches argument order, regardless of dialect.
 type builder struct {
 	dialect Dialect
+	mapping RenderMapping
 	sql     strings.Builder
 	args    []any
 	err     error
@@ -24,10 +25,40 @@ type builder struct {
 // newBuilder creates a builder bound to the given dialect, defaulting to
 // PostgreSQL when d is nil.
 func newBuilder(d Dialect) *builder {
+	return newBuilderWithMapping(d, RenderMapping{})
+}
+
+func newBuilderWithMapping(d Dialect, m RenderMapping) *builder {
 	if d == nil {
 		d = Postgres()
 	}
-	return &builder{dialect: d}
+	return &builder{dialect: d, mapping: m}
+}
+
+func (b *builder) mapTableRef(schema, table string) (string, string) {
+	if mapped, ok := b.mapping.Schemas[schema]; ok {
+		schema = mapped
+	}
+	if mapped, ok := b.mapping.Tables[table]; ok && mapped != "" {
+		table = mapped
+	}
+	return schema, table
+}
+
+func (b *builder) writeTableRef(schema, table string) {
+	schema, table = b.mapTableRef(schema, table)
+	if schema != "" {
+		b.writeIdentifier(schema, table)
+		return
+	}
+	b.writeIdentifier(table)
+}
+
+func (b *builder) mapQualifier(qualifier string) string {
+	if mapped, ok := b.mapping.Tables[qualifier]; ok && mapped != "" {
+		return mapped
+	}
+	return qualifier
 }
 
 // writeString appends raw SQL text to the buffer.

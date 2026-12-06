@@ -25,7 +25,7 @@ func FetchInto[S any](ctx context.Context, db Querier, q Statement) ([]S, error)
 	if isNilNode(q) {
 		return nil, ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func fetchAtMostOneInto[S any](ctx context.Context, db Querier, q Statement) (S,
 	if isNilNode(q) {
 		return zero, false, ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -111,7 +111,7 @@ func fetchAnyInto[S any](ctx context.Context, db Querier, q Statement) (S, bool,
 	if isNilNode(q) {
 		return zero, false, ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -148,7 +148,7 @@ func fetchSeqInto[S any](ctx context.Context, db Querier, q Statement) iter.Seq2
 			yield(zero, ErrNilOperand)
 			return
 		}
-		query, args, err := q.SQL()
+		query, args, err := renderForQuerier(db, q)
 		if err != nil {
 			yield(zero, err)
 			return
@@ -254,7 +254,7 @@ func fetchKeyed[K comparable, S any](ctx context.Context, db Querier, q Statemen
 	if isNilNode(q) {
 		return ErrNilOperand
 	}
-	query, args, err := q.SQL()
+	query, args, err := renderForQuerier(db, q)
 	if err != nil {
 		return err
 	}

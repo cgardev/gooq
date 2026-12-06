@@ -54,15 +54,21 @@ func (t TableImpl) Qualifier() string {
 	return t.name
 }
 
+// TableSchema returns the optional schema name of the table.
+func (t TableImpl) TableSchema() string { return t.schema }
+
+func tableSchemaOf(t Table) string {
+	if s, ok := t.(interface{ TableSchema() string }); ok {
+		return s.TableSchema()
+	}
+	return ""
+}
+
 // render writes the table reference in a FROM or JOIN position. It remains
 // unexported so that embedding TableImpl is the only way for an external type
 // to satisfy the sealed Table interface.
 func (t TableImpl) render(b *builder) {
-	if t.schema != "" {
-		b.writeIdentifier(t.schema, t.name)
-	} else {
-		b.writeIdentifier(t.name)
-	}
+	b.writeTableRef(t.schema, t.name)
 	if t.alias != "" {
 		b.writeString(" ")
 		b.writeIdentifier(t.alias)
