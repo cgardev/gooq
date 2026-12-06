@@ -50,6 +50,10 @@ type Field[T any] interface {
 	Asc() OrderField
 	Desc() OrderField
 	Set(v T) Assignment
+	SetField(other Field[T]) Assignment
+	SetNull() Assignment
+	SetDefault() Assignment
+	SetSubquery(sub Subquery) Assignment
 }
 
 // field is the single concrete implementation of Field[T]. It is parameterized
@@ -142,6 +146,28 @@ func (f field[T]) Desc() OrderField { return &orderTerm{expr: f.expr, dir: "DESC
 
 func (f field[T]) Set(v T) Assignment {
 	return &assignmentNode{column: f.name, val: bindOf(v)}
+}
+
+func (f field[T]) SetField(other Field[T]) Assignment {
+	if isNilNode(other) {
+		return &assignmentNode{column: f.name, val: &errNode{err: ErrNilOperand}}
+	}
+	return &assignmentNode{column: f.name, val: exprOf(other)}
+}
+
+func (f field[T]) SetNull() Assignment {
+	return &assignmentNode{column: f.name, val: &literalNode{sql: "NULL"}}
+}
+
+func (f field[T]) SetDefault() Assignment {
+	return &assignmentNode{column: f.name, val: defaultExprNode{}}
+}
+
+func (f field[T]) SetSubquery(sub Subquery) Assignment {
+	if isNilNode(sub) {
+		return &assignmentNode{column: f.name, val: &errNode{err: ErrNilOperand}}
+	}
+	return &assignmentNode{column: f.name, val: &scalarSubqueryNode{sub: sub}}
 }
 
 // NewField builds a typed column field qualified by the owning table's name or

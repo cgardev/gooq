@@ -55,3 +55,11 @@ var ErrAmbiguousKeyColumn = errors.New("gooq: ambiguous key column name appears 
 // ErrSetOpUnsupported is recorded when INTERSECT ALL or EXCEPT ALL is rendered
 // for a dialect that does not support it (SQLite).
 var ErrSetOpUnsupported = errors.New("gooq: INTERSECT ALL and EXCEPT ALL are not supported by this dialect")
+
+// ErrConflictConstraintUnsupported is recorded when ON CONFLICT ON CONSTRAINT is
+// rendered for a dialect that does not support it (SQLite).
+var ErrConflictConstraintUnsupported = errors.New("gooq: ON CONFLICT ON CONSTRAINT is not supported by this dialect")
+
+// ErrDefaultExprUnsupported is recorded when SetDefault is rendered for a
+// dialect that does not support DEFAULT as an expression (SQLite).
+var ErrDefaultExprUnsupported = errors.New("gooq: DEFAULT column expression is not supported by this dialect")

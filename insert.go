@@ -7,9 +7,13 @@ import (
 
 // upsertClause is the conflict-resolution tail of an INSERT statement.
 type upsertClause struct {
-	conflictCols []string
-	doNothing    bool
-	assignments  []Assignment
+	conflictCols   []string
+	constraintName string
+	targetWhere    node
+	doNothing      bool
+	assignments    []Assignment
+	updateWhere    node
+	err            error
 }
 
 func (u *upsertClause) clone() *upsertClause {
@@ -209,6 +213,18 @@ type InsertConflictActionStep struct {
 	b *insertBuilder
 }
 
+// InsertConflictTargetStep allows attaching a partial-index WHERE predicate to
+// an ON CONFLICT (cols...) target before choosing DO NOTHING or DO UPDATE.
+type InsertConflictTargetStep struct {
+	InsertConflictActionStep
+}
+
+// InsertConflictUpdateStep allows chaining additional Set assignments or a
+// DO UPDATE ... WHERE filter before RETURNING or execution.
+type InsertConflictUpdateStep struct {
+	InsertReturningStep
+}
+
 // InsertSetMoreStep accepts further column assignments.
 type InsertSetMoreStep struct {
 	InsertOnConflictStep
@@ -233,6 +249,12 @@ func wrapInsertOnConflict(b *insertBuilder) InsertOnConflictStep {
 }
 func wrapInsertConflictAction(b *insertBuilder) InsertConflictActionStep {
 	return InsertConflictActionStep{b: b}
+}
+func wrapInsertConflictTarget(b *insertBuilder) InsertConflictTargetStep {
+	return InsertConflictTargetStep{InsertConflictActionStep: wrapInsertConflictAction(b)}
+}
+func wrapInsertConflictUpdate(b *insertBuilder) InsertConflictUpdateStep {
+	return InsertConflictUpdateStep{InsertReturningStep: wrapInsertReturning(b)}
 }
 func wrapInsertSetMore(b *insertBuilder) InsertSetMoreStep {
 	return InsertSetMoreStep{InsertOnConflictStep: wrapInsertOnConflict(b)}
@@ -303,8 +325,14 @@ func (s InsertReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 Field[T1]
 }
 
 // OnConflict specifies the conflict target columns for an upsert clause.
-func (s InsertOnConflictStep) OnConflict(cols ...AnyField) InsertConflictActionStep {
-	return wrapInsertConflictAction(s.builder().onConflict(cols))
+func (s InsertOnConflictStep) OnConflict(cols ...AnyField) InsertConflictTargetStep {
+	return wrapInsertConflictTarget(s.builder().onConflict(cols))
+}
+
+// OnConflictOnConstraint targets a named unique or exclusion constraint
+// (PostgreSQL only; SQLite records ErrConflictConstraintUnsupported).
+func (s InsertOnConflictStep) OnConflictOnConstraint(name string) InsertConflictActionStep {
+	return wrapInsertConflictAction(s.builder().onConflictOnConstraint(name))
 }
 
 // OnConflictDoNothing adds ON CONFLICT DO NOTHING.
@@ -318,6 +346,14 @@ func (s InsertOnConflictStep) OnDuplicateKeyUpdate(assignments ...Assignment) In
 	return wrapInsertReturning(s.builder().onDuplicateKeyUpdate(assignments))
 }
 
+// Where adds a partial-index predicate to an ON CONFLICT (cols...) target.
+func (s InsertConflictTargetStep) Where(c Condition) InsertConflictActionStep {
+	if s.b == nil {
+		return wrapInsertConflictAction(nilInsertBuilder())
+	}
+	return wrapInsertConflictAction(s.b.conflictTargetWhere(c))
+}
+
 // DoNothing completes an ON CONFLICT clause with DO NOTHING.
 func (s InsertConflictActionStep) DoNothing() InsertReturningStep {
 	if s.b == nil {
@@ -327,11 +363,21 @@ func (s InsertConflictActionStep) DoNothing() InsertReturningStep {
 }
 
 // DoUpdateSet completes an ON CONFLICT clause with DO UPDATE SET.
-func (s InsertConflictActionStep) DoUpdateSet(assignments ...Assignment) InsertReturningStep {
+func (s InsertConflictActionStep) DoUpdateSet(assignments ...Assignment) InsertConflictUpdateStep {
 	if s.b == nil {
-		return wrapInsertReturning(nilInsertBuilder())
+		return wrapInsertConflictUpdate(nilInsertBuilder())
 	}
-	return wrapInsertReturning(s.b.doUpdateSet(assignments))
+	return wrapInsertConflictUpdate(s.b.doUpdateSet(assignments))
+}
+
+// Set appends another assignment to the DO UPDATE SET list.
+func (s InsertConflictUpdateStep) Set(a Assignment) InsertConflictUpdateStep {
+	return wrapInsertConflictUpdate(s.builder().conflictUpdateSet(a))
+}
+
+// Where adds a WHERE predicate to the DO UPDATE SET clause.
+func (s InsertConflictUpdateStep) Where(c Condition) InsertReturningStep {
+	return wrapInsertReturning(s.builder().conflictUpdateWhere(c))
 }
 
 // Set appends a column assignment in INSERT ... SET style.
@@ -482,6 +528,30 @@ func (b *insertBuilder) onConflict(cols []AnyField) *insertBuilder {
 	return cp
 }
 
+func (b *insertBuilder) onConflictOnConstraint(name string) *insertBuilder {
+	cp := b.clone()
+	if name == "" {
+		cp.stmt.upsert = &upsertClause{err: ErrNilOperand}
+		return cp
+	}
+	cp.stmt.upsert = &upsertClause{constraintName: name}
+	return cp
+}
+
+func (b *insertBuilder) conflictTargetWhere(c Condition) *insertBuilder {
+	cp := b.clone()
+	if cp.stmt.upsert == nil {
+		cp.stmt.upsert = &upsertClause{err: ErrNilOperand}
+		return cp
+	}
+	if isNilNode(c) {
+		cp.stmt.upsert.err = ErrNilOperand
+		return cp
+	}
+	cp.stmt.upsert.targetWhere = c
+	return cp
+}
+
 func (b *insertBuilder) onConflictDoNothing() *insertBuilder {
 	cp := b.clone()
 	cp.stmt.upsert = &upsertClause{doNothing: true}
@@ -507,6 +577,34 @@ func (b *insertBuilder) doUpdateSet(assignments []Assignment) *insertBuilder {
 	if cp.stmt.upsert != nil {
 		cp.stmt.upsert.assignments = append([]Assignment(nil), assignments...)
 	}
+	return cp
+}
+
+func (b *insertBuilder) conflictUpdateSet(a Assignment) *insertBuilder {
+	cp := b.clone()
+	if cp.stmt.upsert == nil {
+		cp.stmt.upsert = &upsertClause{err: ErrInvalidAssignment}
+		return cp
+	}
+	if isNilNode(a) {
+		cp.stmt.upsert.err = ErrInvalidAssignment
+		return cp
+	}
+	cp.stmt.upsert.assignments = append(cp.stmt.upsert.assignments, a)
+	return cp
+}
+
+func (b *insertBuilder) conflictUpdateWhere(c Condition) *insertBuilder {
+	cp := b.clone()
+	if cp.stmt.upsert == nil {
+		cp.stmt.upsert = &upsertClause{err: ErrNilOperand}
+		return cp
+	}
+	if isNilNode(c) {
+		cp.stmt.upsert.err = ErrNilOperand
+		return cp
+	}
+	cp.stmt.upsert.updateWhere = c
 	return cp
 }
 

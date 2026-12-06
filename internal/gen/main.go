@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	minArity = 6
-	maxArity = 22
+	minArity       = 6
+	maxArity       = 22
+	maxInsertArity = 8
 )
 
 func main() {
@@ -23,6 +24,9 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := write("select_gen.go", generateSelects()); err != nil {
+		log.Fatal(err)
+	}
+	if err := write("insert_gen.go", generateInsertColumns()); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -115,6 +119,46 @@ func generateSelects() string {
 		fmt.Fprintf(&b, "\t\tvar r %s\n", record)
 		fmt.Fprintf(&b, "\t\terr := scanRow(rows, %s)\n", strings.Join(scans, ", "))
 		b.WriteString("\t\treturn r, err\n\t})\n}\n\n")
+	}
+	return b.String()
+}
+
+func generateInsertColumns() string {
+	var b strings.Builder
+	b.WriteString(header)
+	for n := 1; n <= maxInsertArity; n++ {
+		tp := typeParams(n)
+		record := fmt.Sprintf("Record%d[%s]", n, tp)
+		colParams := make([]string, n)
+		colRefs := make([]string, n)
+		valParams := make([]string, n)
+		valRefs := make([]string, n)
+		for i := 1; i <= n; i++ {
+			colParams[i-1] = fmt.Sprintf("c%d Field[T%d]", i, i)
+			colRefs[i-1] = fmt.Sprintf("c%d", i)
+			valParams[i-1] = fmt.Sprintf("v%d T%d", i, i)
+			valRefs[i-1] = fmt.Sprintf("v%d", i)
+		}
+
+		fmt.Fprintf(&b, "// InsertValuesStep%d accepts typed %d-column value rows or a matching SELECT.\n", n, n)
+		fmt.Fprintf(&b, "type InsertValuesStep%d[%s any] struct {\n\tInsertOnConflictStep\n}\n\n", n, tp)
+
+		fmt.Fprintf(&b, "// Values appends one typed row matching the %d declared columns.\n", n)
+		fmt.Fprintf(&b, "func (s InsertValuesStep%d[%s]) Values(%s) InsertValuesStep%d[%s] {\n",
+			n, tp, strings.Join(valParams, ", "), n, tp)
+		fmt.Fprintf(&b, "\treturn InsertValuesStep%d[%s]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().values([]any{%s}))}\n}\n\n",
+			n, tp, strings.Join(valRefs, ", "))
+
+		fmt.Fprintf(&b, "// Select supplies inserted rows from a SELECT producing %s.\n", record)
+		fmt.Fprintf(&b, "func (s InsertValuesStep%d[%s]) Select(sub SelectQuery[%s]) InsertReturningStep {\n",
+			n, tp, record)
+		b.WriteString("\treturn wrapInsertReturning(s.builder().selectSource(sub))\n}\n\n")
+
+		fmt.Fprintf(&b, "// Columns%d declares %d typed target columns for INSERT.\n", n, n)
+		fmt.Fprintf(&b, "func (s InsertSetStep) Columns%d[%s any](%s) InsertValuesStep%d[%s] {\n",
+			n, tp, strings.Join(colParams, ", "), n, tp)
+		fmt.Fprintf(&b, "\treturn InsertValuesStep%d[%s]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{%s}))}\n}\n\n",
+			n, tp, strings.Join(colRefs, ", "))
 	}
 	return b.String()
 }
