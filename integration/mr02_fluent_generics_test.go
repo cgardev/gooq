@@ -188,7 +188,7 @@ func runMR02CommonSuite(t *testing.T, ctx context.Context, conn gooq.Querier, d 
 
 		q1 := gooq.Select1(db.Book.Id).From(db.Book).Where(db.Book.Id.EQ(bookGo))
 		q2 := gooq.Select1(db.Book.Id).From(db.Book).Where(db.Book.Id.EQ(bookGo))
-		combined, err := q1.UnionAll(q2).OrderBy(gooq.Raw[int64]("id").Desc()).Limit(1).Using(d).Fetch(ctx, conn)
+		combined, err := q1.UnionAll(q2).OrderBy(db.Book.Id.Desc()).Limit(1).Using(d).Fetch(ctx, conn)
 		noError(t, "UnionAll OrderBy Limit", err)
 		equal(t, "UnionAll Limit 1", len(combined), 1)
 	})
@@ -256,13 +256,13 @@ func runMR02CommonSuite(t *testing.T, ctx context.Context, conn gooq.Querier, d 
 		noError(t, "updRec.Field(scoreCol)", err)
 		equal(t, "updated score from subquery", gotScore, int64(50))
 
-		// Delete Returning1
-		delID, err := gooq.DeleteFrom(notes).
+		// Delete Returning1 with alias colliding with another column name preserves the expression
+		delAliased, err := gooq.DeleteFrom(notes).
 			Where(idCol.EQ(2)).
-			Returning1(idCol).
+			Returning1(slugCol.As("body")).
 			Using(d).
 			FetchSingle(ctx, conn)
-		noError(t, "Delete Returning1", err)
-		equal(t, "deleted id", delID.Unpack(), int64(2))
+		noError(t, "Delete Returning1 aliased", err)
+		equal(t, "deleted aliased slug", delAliased.Unpack(), "world")
 	})
 }

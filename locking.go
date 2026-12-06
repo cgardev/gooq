@@ -2,15 +2,6 @@ package gooq
 
 func (s *selectBuilder[R]) withLock(mode string, skipLocked bool) *selectBuilder[R] {
 	cp := s.clone()
-	if cp.setOp != nil {
-		if mode != "" {
-			cp.setOp.lockMode = mode
-		}
-		if skipLocked {
-			cp.setOp.skipLocked = true
-		}
-		return cp
-	}
 	if mode != "" {
 		cp.stmt.lockMode = mode
 	}

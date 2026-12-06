@@ -102,6 +102,12 @@ func TestTypedInsertColumns1To8(t *testing.T) {
 		t.Errorf("Columns8 args len = %d, want 8", len(args8))
 	}
 
+	// Mixing Values and Select records ErrConflictingInsertSource rather than silently dropping rows.
+	mixed := InsertInto(Book).Columns1(Book.Title).Values("A").Select(Select1(Author.Name).From(Author))
+	if _, _, err := mixed.SQL(); !errors.Is(err, ErrConflictingInsertSource) {
+		t.Errorf("Values().Select() err = %v, want ErrConflictingInsertSource", err)
+	}
+
 	// Zero-value safety
 	var zero2 InsertValuesStep2[string, float64]
 	if _, _, err := zero2.Values("x", 1).SQL(); !errors.Is(err, ErrNilOperand) {
@@ -180,6 +186,7 @@ func TestFullOnConflictClauses(t *testing.T) {
 			want error
 		}{
 			{InsertInto(Book).Columns1(Book.Title).Values("x").OnConflict(Book.Title).Where(nil).DoNothing(), ErrNilOperand},
+			{InsertInto(Book).Columns1(Book.Title).Values("x").OnConflict().Where(True()).DoNothing(), ErrMissingConflictTarget},
 			{InsertInto(Book).Columns1(Book.Title).Values("x").OnConflict(Book.Title).DoUpdateSet(SetToExcluded(Book.Title)).Where(nil), ErrNilOperand},
 			{InsertInto(Book).Columns1(Book.Title).Values("x").OnConflict(Book.Title).DoUpdateSet(SetToExcluded(Book.Title)).Set(nil), ErrInvalidAssignment},
 			{zeroTarget.Where(True()).DoNothing(), ErrNilOperand},

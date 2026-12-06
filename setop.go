@@ -1,17 +1,15 @@
 package gooq
 
 // setOpStmt renders "left OP right" for a set operation, followed by any
-// compound-level ORDER BY, LIMIT, OFFSET, or locking clauses.
+// compound-level ORDER BY, LIMIT, or OFFSET clauses.
 type setOpStmt struct {
-	op         string
-	left       node
-	right      node
-	orderBy    []node
-	limit      *int64
-	offset     *int64
-	lockMode   string
-	skipLocked bool
-	err        error
+	op      string
+	left    node
+	right   node
+	orderBy []node
+	limit   *int64
+	offset  *int64
+	err     error
 }
 
 func (s *setOpStmt) clone() *setOpStmt {
@@ -48,7 +46,14 @@ func (s *setOpStmt) render(b *builder) {
 	b.writeString(s.op)
 	b.writeString(" ")
 	b.dialect.renderSetOpArm(b, s.right, setOpArmNeedsWrap(s.right))
-	renderQueryTail(b, s.orderBy, s.limit, s.offset, s.lockMode, s.skipLocked)
+	if len(s.orderBy) > 0 {
+		prev := b.unqualifiedCols
+		b.unqualifiedCols = true
+		b.writeString(" ORDER BY ")
+		renderList(b, s.orderBy)
+		b.unqualifiedCols = prev
+	}
+	b.dialect.renderLimit(b, s.limit, s.offset)
 }
 
 func (s *selectBuilder[R]) combineSetOp(op string, other SelectQuery[R]) *selectBuilder[R] {

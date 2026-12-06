@@ -24,15 +24,16 @@ func recordScannerForFields(fields []AnyField) func(*sql.Rows) (Record, error) {
 	if len(fields) == 0 {
 		return scanAllColumns
 	}
-	columns := make([]string, len(fields))
-	for i, f := range fields {
+	copied := append([]AnyField(nil), fields...)
+	columns := make([]string, len(copied))
+	for i, f := range copied {
 		if !isNilNode(f) {
 			columns[i] = f.Name()
 		}
 	}
 	return func(rows *sql.Rows) (Record, error) {
-		targets := make([]any, len(fields))
-		for i, f := range fields {
+		targets := make([]any, len(copied))
+		for i, f := range copied {
 			if provider, ok := f.(scanTargetProvider); ok {
 				targets[i] = provider.scanTarget()
 			} else {

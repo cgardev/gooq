@@ -53,7 +53,7 @@ type Field[T any] interface {
 	SetField(other Field[T]) Assignment
 	SetNull() Assignment
 	SetDefault() Assignment
-	SetSubquery(sub Subquery) Assignment
+	SetSubquery(sub SelectQuery[Record1[T]]) Assignment
 }
 
 // field is the single concrete implementation of Field[T]. It is parameterized
@@ -163,8 +163,8 @@ func (f field[T]) SetDefault() Assignment {
 	return &assignmentNode{column: f.name, val: defaultExprNode{}}
 }
 
-func (f field[T]) SetSubquery(sub Subquery) Assignment {
-	if isNilNode(sub) {
+func (f field[T]) SetSubquery(sub SelectQuery[Record1[T]]) Assignment {
+	if isNilNode(sub) || sub.selectCore() == nil {
 		return &assignmentNode{column: f.name, val: &errNode{err: ErrNilOperand}}
 	}
 	return &assignmentNode{column: f.name, val: &scalarSubqueryNode{sub: sub}}

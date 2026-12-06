@@ -26,11 +26,12 @@ func (u *upsertClause) clone() *upsertClause {
 	return &cp
 }
 
-// returningClause renders a RETURNING projection, or records an error when the
-// dialect does not support it. An empty column list renders RETURNING *.
+// returningClause renders a RETURNING projection, preserving expressions and
+// aliases while rendering bare table columns unqualified for portability. An
+// empty field list renders RETURNING *.
 type returningClause struct {
-	cols []string
-	err  error
+	fields []node
+	err    error
 }
 
 func (r *returningClause) clone() *returningClause {
@@ -38,9 +39,32 @@ func (r *returningClause) clone() *returningClause {
 		return nil
 	}
 	return &returningClause{
-		cols: append([]string(nil), r.cols...),
-		err:  r.err,
+		fields: append([]node(nil), r.fields...),
+		err:    r.err,
 	}
+}
+
+func renderReturningItem(b *builder, item node) {
+	inner := item
+	if u, ok := item.(interface{ unwrapExpr() node }); ok {
+		inner = u.unwrapExpr()
+	}
+	if col, ok := inner.(*columnNode); ok {
+		b.writeIdentifier(col.name)
+		return
+	}
+	if alias, ok := inner.(*aliasNode); ok {
+		if col, ok := alias.inner.(*columnNode); ok {
+			b.writeIdentifier(col.name)
+			b.writeString(" AS ")
+			b.writeIdentifier(alias.alias)
+			return
+		}
+	}
+	prev := b.declareAlias
+	b.declareAlias = true
+	item.render(b)
+	b.declareAlias = prev
 }
 
 func (r *returningClause) render(b *builder) {
@@ -53,15 +77,15 @@ func (r *returningClause) render(b *builder) {
 		return
 	}
 	b.writeString(" RETURNING ")
-	if len(r.cols) == 0 {
+	if len(r.fields) == 0 {
 		b.writeString("*")
 		return
 	}
-	for i, c := range r.cols {
+	for i, f := range r.fields {
 		if i > 0 {
 			b.writeString(", ")
 		}
-		b.writeIdentifier(c)
+		renderReturningItem(b, f)
 	}
 }
 
@@ -72,7 +96,7 @@ func newReturning(cols []AnyField) *returningClause {
 			rc.err = ErrNilOperand
 			return rc
 		}
-		rc.cols = append(rc.cols, c.Name())
+		rc.fields = append(rc.fields, c)
 	}
 	return rc
 }
@@ -347,6 +371,9 @@ func (s InsertOnConflictStep) OnDuplicateKeyUpdate(assignments ...Assignment) In
 }
 
 // Where adds a partial-index predicate to an ON CONFLICT (cols...) target.
+// Both PostgreSQL and SQLite require partial-index predicates to match the
+// index definition without opaque bind parameters for constant comparisons;
+// IS NULL / IS NOT NULL and RawCondition predicates match directly.
 func (s InsertConflictTargetStep) Where(c Condition) InsertConflictActionStep {
 	if s.b == nil {
 		return wrapInsertConflictAction(nilInsertBuilder())
@@ -460,6 +487,10 @@ func (b *insertBuilder) columns(cols []AnyField) *insertBuilder {
 
 func (b *insertBuilder) values(values []any) *insertBuilder {
 	cp := b.clone()
+	if cp.stmt.source != nil {
+		cp.stmt.err = ErrConflictingInsertSource
+		return cp
+	}
 	row := make([]node, len(values))
 	for i, v := range values {
 		row[i] = bindOf(v)
@@ -474,6 +505,10 @@ func (b *insertBuilder) values(values []any) *insertBuilder {
 
 func (b *insertBuilder) selectSource(sub Subquery) *insertBuilder {
 	cp := b.clone()
+	if cp.stmt.rows != nil {
+		cp.stmt.err = ErrConflictingInsertSource
+		return cp
+	}
 	if isNilNode(sub) {
 		cp.stmt.err = ErrNilOperand
 		return cp

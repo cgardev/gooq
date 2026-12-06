@@ -47,15 +47,18 @@ func TestSetOperationsAllAndTailClauses(t *testing.T) {
 		}
 	})
 
-	t.Run("compound order by limit offset lock", func(t *testing.T) {
+	t.Run("compound order by unqualified and limit offset", func(t *testing.T) {
 		base := left.UnionAll(right)
-		withTail := base.OrderBy(idCol.Desc()).Limit(10).Offset(2).ForUpdate().SkipLocked()
+		term := userID.Desc()
+		withTail := base.OrderBy(term).Limit(10).Offset(2)
+		// Mutating term via NullsLast must NOT mutate withTail.
+		_ = term.NullsLast()
 
 		gotPG, _, err := withTail.SQLFor(Postgres())
 		if err != nil {
 			t.Fatalf("postgres err: %v", err)
 		}
-		wantPG := `SELECT "users"."id" FROM "users" UNION ALL SELECT "admins"."id" FROM "admins" ORDER BY id DESC LIMIT 10 OFFSET 2 FOR UPDATE SKIP LOCKED`
+		wantPG := `SELECT "users"."id" FROM "users" UNION ALL SELECT "admins"."id" FROM "admins" ORDER BY "id" DESC LIMIT 10 OFFSET 2`
 		if gotPG != wantPG {
 			t.Errorf("postgres = %q, want %q", gotPG, wantPG)
 		}
@@ -64,9 +67,8 @@ func TestSetOperationsAllAndTailClauses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sqlite err: %v", err)
 		}
-		wantSQLite := `SELECT "users"."id" FROM "users" UNION ALL SELECT "admins"."id" FROM "admins" ORDER BY id DESC LIMIT 10 OFFSET 2`
-		if gotSQLite != wantSQLite {
-			t.Errorf("sqlite = %q, want %q", gotSQLite, wantSQLite)
+		if gotSQLite != wantPG {
+			t.Errorf("sqlite = %q, want %q", gotSQLite, wantPG)
 		}
 
 		// Copy-on-write: base remains untouched.
@@ -78,6 +80,7 @@ func TestSetOperationsAllAndTailClauses(t *testing.T) {
 		if baseSQL != wantBase {
 			t.Errorf("base mutated to %q, want %q", baseSQL, wantBase)
 		}
+		_ = idCol
 	})
 
 	t.Run("nil order/group operand", func(t *testing.T) {

@@ -25,6 +25,12 @@ func fetchAnyRows[R any](ctx context.Context, db Querier, q Statement, scan func
 	if err != nil {
 		return zero, false, err
 	}
+	if err := rows.Close(); err != nil {
+		return zero, false, err
+	}
+	if err := rows.Err(); err != nil {
+		return zero, false, err
+	}
 	return first, true, nil
 }
 

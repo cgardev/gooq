@@ -12,10 +12,13 @@ type builder struct {
 	args    []any
 	err     error
 
-	// declareAlias is true while the projection list of a SELECT is rendered,
-	// signalling aliased expressions to emit their "AS alias" declaration.
-	// Everywhere else an aliased expression renders only its underlying value.
+	// declareAlias is true while the projection list of a SELECT or RETURNING is
+	// rendered, signalling aliased expressions to emit their "AS alias" clause.
 	declareAlias bool
+
+	// unqualifiedCols is true while rendering compound-query ORDER BY terms,
+	// where PostgreSQL requires unqualified output column names.
+	unqualifiedCols bool
 }
 
 // newBuilder creates a builder bound to the given dialect, defaulting to

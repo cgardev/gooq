@@ -48,6 +48,18 @@ type SelectLockStep[R any] struct {
 	SelectFinalStep[R]
 }
 
+// SelectSetOpLimitStep allows LIMIT and OFFSET on a compound set operation
+// without exposing row locking, which PostgreSQL forbids on UNION/INTERSECT/EXCEPT.
+type SelectSetOpLimitStep[R any] struct {
+	SelectFinalStep[R]
+}
+
+// SelectSetOpOrderByStep allows ORDER BY, LIMIT, and OFFSET on a compound set
+// operation.
+type SelectSetOpOrderByStep[R any] struct {
+	SelectSetOpLimitStep[R]
+}
+
 // SelectLimitStep allows a LIMIT and/or OFFSET clause, a row-locking clause, or
 // terminal execution.
 type SelectLimitStep[R any] struct {
@@ -96,6 +108,12 @@ type SelectFromStep[R any] struct {
 }
 
 func wrapFinal[R any](b *selectBuilder[R]) SelectFinalStep[R] { return SelectFinalStep[R]{b: b} }
+func wrapSetOpLimit[R any](b *selectBuilder[R]) SelectSetOpLimitStep[R] {
+	return SelectSetOpLimitStep[R]{SelectFinalStep: wrapFinal(b)}
+}
+func wrapSetOpOrderBy[R any](b *selectBuilder[R]) SelectSetOpOrderByStep[R] {
+	return SelectSetOpOrderByStep[R]{SelectSetOpLimitStep: wrapSetOpLimit(b)}
+}
 func wrapLock[R any](b *selectBuilder[R]) SelectLockStep[R] {
 	return SelectLockStep[R]{SelectFinalStep: wrapFinal(b)}
 }
@@ -177,38 +195,53 @@ func (s SelectFinalStep[R]) FetchOptional(ctx context.Context, db Querier) (R, b
 
 // Union combines this query with another over the same row type, removing
 // duplicate rows.
-func (s SelectFinalStep[R]) Union(other SelectQuery[R]) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().combineSetOp("UNION", other))
+func (s SelectFinalStep[R]) Union(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("UNION", other))
 }
 
 // UnionAll combines this query with another over the same row type, keeping
 // duplicate rows.
-func (s SelectFinalStep[R]) UnionAll(other SelectQuery[R]) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().combineSetOp("UNION ALL", other))
+func (s SelectFinalStep[R]) UnionAll(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("UNION ALL", other))
 }
 
 // Intersect returns the distinct rows common to this query and another.
-func (s SelectFinalStep[R]) Intersect(other SelectQuery[R]) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().combineSetOp("INTERSECT", other))
+func (s SelectFinalStep[R]) Intersect(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("INTERSECT", other))
 }
 
 // IntersectAll returns the rows common to this query and another, preserving
 // duplicate multiplicity. Supported on PostgreSQL; SQLite records
 // ErrSetOpUnsupported.
-func (s SelectFinalStep[R]) IntersectAll(other SelectQuery[R]) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().combineSetOp("INTERSECT ALL", other))
+func (s SelectFinalStep[R]) IntersectAll(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("INTERSECT ALL", other))
 }
 
 // Except returns the distinct rows of this query not present in another.
-func (s SelectFinalStep[R]) Except(other SelectQuery[R]) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().combineSetOp("EXCEPT", other))
+func (s SelectFinalStep[R]) Except(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("EXCEPT", other))
 }
 
 // ExceptAll returns the rows of this query not present in another, preserving
 // duplicate multiplicity. Supported on PostgreSQL; SQLite records
 // ErrSetOpUnsupported.
-func (s SelectFinalStep[R]) ExceptAll(other SelectQuery[R]) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().combineSetOp("EXCEPT ALL", other))
+func (s SelectFinalStep[R]) ExceptAll(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("EXCEPT ALL", other))
+}
+
+// OrderBy adds one or more ORDER BY terms to a compound set operation.
+func (s SelectSetOpOrderByStep[R]) OrderBy(orders ...OrderField) SelectSetOpLimitStep[R] {
+	return wrapSetOpLimit(s.builder().orderBy(orders))
+}
+
+// Limit sets the LIMIT clause on a compound set operation.
+func (s SelectSetOpLimitStep[R]) Limit(n int64) SelectSetOpLimitStep[R] {
+	return wrapSetOpLimit(s.builder().limit(n))
+}
+
+// Offset sets the OFFSET clause on a compound set operation.
+func (s SelectSetOpLimitStep[R]) Offset(n int64) SelectSetOpLimitStep[R] {
+	return wrapSetOpLimit(s.builder().offset(n))
 }
 
 // Distinct marks the query as SELECT DISTINCT.

@@ -132,6 +132,12 @@ func fetchAnyInto[S any](ctx context.Context, db Querier, q Statement) (S, bool,
 	if err != nil {
 		return zero, false, err
 	}
+	if err := rows.Close(); err != nil {
+		return zero, false, err
+	}
+	if err := rows.Err(); err != nil {
+		return zero, false, err
+	}
 	return first, true, nil
 }
 
@@ -433,9 +439,9 @@ func isHashableValue(rv reflect.Value) bool {
 	case reflect.Interface:
 		return rv.IsNil() || isHashableValue(rv.Elem())
 	case reflect.Struct:
-		return structIsHashable(rv)
+		return rv.Type().Comparable() && structIsHashable(rv)
 	case reflect.Array:
-		return arrayIsHashable(rv)
+		return rv.Type().Comparable() && arrayIsHashable(rv)
 	default:
 		return rv.Type().Comparable()
 	}

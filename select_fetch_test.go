@@ -164,6 +164,10 @@ func TestFluentGenericFetchMethods(t *testing.T) {
 			t.Errorf("FetchMapBy(NaN) err = %v, want ErrUnhashableKey", err)
 		}
 		seed()
+		if _, err := q.FetchMapBy(ctx, db, func(bookDTO) any { return [0][]int{} }); !errors.Is(err, ErrUnhashableKey) {
+			t.Errorf("FetchMapBy([0][]int) err = %v, want ErrUnhashableKey", err)
+		}
+		seed()
 		if _, err := q.FetchGroupsBy(ctx, db, func(bookDTO) float64 { return math.NaN() }); !errors.Is(err, ErrUnhashableKey) {
 			t.Errorf("FetchGroupsBy(NaN) err = %v, want ErrUnhashableKey", err)
 		}

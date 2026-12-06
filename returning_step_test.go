@@ -40,6 +40,16 @@ func TestReturningStepTypedAndFluentFetch(t *testing.T) {
 				want: `INSERT INTO "book" ("title") VALUES ($1) RETURNING "id", "title"`,
 			},
 			{
+				name: "insert returning aliased column preserves expression",
+				stmt: InsertInto(Book).Set(Book.Title.Set("A")).Returning1(Book.Title.As("id")),
+				want: `INSERT INTO "book" ("title") VALUES ($1) RETURNING "title" AS "id"`,
+			},
+			{
+				name: "insert returning raw expression",
+				stmt: InsertInto(Book).Set(Book.Title.Set("A")).Returning1(Raw[int64]("id + 1").As("next_id")),
+				want: `INSERT INTO "book" ("title") VALUES ($1) RETURNING id + 1 AS "next_id"`,
+			},
+			{
 				name: "insert returning6",
 				stmt: InsertInto(Book).Set(Book.Title.Set("A")).Returning6(f1, f2, f3, f4, f5, f6),
 				want: `INSERT INTO "book" ("title") VALUES ($1) RETURNING "id", "title", "author_id", "price", "c5", "c6"`,
@@ -187,9 +197,11 @@ func TestReturningStepTypedAndFluentFetch(t *testing.T) {
 			t.Fatalf("FetchSeqInto count = %d, want 1", count)
 		}
 
-		// Dynamic Returning -> Record with Record.Field
-		dyn := Update(Book).Set(Book.Title.Set("Go")).Returning(Book.ID, Book.Title)
-		queueRows([]string{"id", "title"}, []driver.Value{int64(5), "Go"})
+		// Dynamic Returning copies caller field slice so later mutation cannot corrupt scan types.
+		fields := []AnyField{Book.Title}
+		dyn := Update(Book).Set(Book.Title.Set("Go")).Returning(fields...)
+		fields[0] = Book.ID
+		queueRows([]string{"title"}, []driver.Value{"Go"})
 		rec, err := dyn.FetchSingle(ctx, db)
 		if err != nil {
 			t.Fatalf("dynamic Returning FetchSingle err: %v", err)

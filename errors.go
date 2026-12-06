@@ -63,3 +63,7 @@ var ErrConflictConstraintUnsupported = errors.New("gooq: ON CONFLICT ON CONSTRAI
 // ErrDefaultExprUnsupported is recorded when SetDefault is rendered for a
 // dialect that does not support DEFAULT as an expression (SQLite).
 var ErrDefaultExprUnsupported = errors.New("gooq: DEFAULT column expression is not supported by this dialect")
+
+// ErrConflictingInsertSource is recorded when both VALUES rows and a SELECT
+// source are attached to the same INSERT statement.
+var ErrConflictingInsertSource = errors.New("gooq: INSERT cannot combine VALUES rows with a SELECT source")

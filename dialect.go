@@ -245,6 +245,10 @@ func renderConflictTarget(b *builder, d Dialect, u *upsertClause) bool {
 		b.writeString(")")
 	}
 	if u.targetWhere != nil {
+		if len(u.conflictCols) == 0 {
+			b.setError(ErrMissingConflictTarget)
+			return false
+		}
 		b.writeString(" WHERE ")
 		u.targetWhere.render(b)
 	}
