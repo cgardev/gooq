@@ -59,6 +59,16 @@ func generateRecords() string {
 		}
 		b.WriteString("}\n\n")
 
+		// Unpack()
+		fmt.Fprintf(&b, "func (r Record%d[%s]) Unpack() (%s) {\n\treturn ", n, tp, tp)
+		for i := 1; i <= n; i++ {
+			if i > 1 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "r.V%d", i)
+		}
+		b.WriteString("\n}\n\n")
+
 		// Values()
 		fmt.Fprintf(&b, "func (r Record%d[%s]) Values() []any {\n\treturn []any{", n, tp)
 		for i := 1; i <= n; i++ {
