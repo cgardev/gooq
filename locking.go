@@ -1,12 +1,16 @@
 package gooq
 
-// locking.go implements the SELECT row-locking clause (FOR UPDATE / FOR SHARE,
-// optionally SKIP LOCKED). The clause is recorded on the statement and rendered
-// after LIMIT and OFFSET by the active dialect: PostgreSQL emits it, while
-// SQLite omits it because it has no row-locking clause.
-
-func (s *selectBuilder[R]) withLock(mode string, skipLocked bool) SelectLockStep[R] {
+func (s *selectBuilder[R]) withLock(mode string, skipLocked bool) *selectBuilder[R] {
 	cp := s.clone()
+	if cp.setOp != nil {
+		if mode != "" {
+			cp.setOp.lockMode = mode
+		}
+		if skipLocked {
+			cp.setOp.skipLocked = true
+		}
+		return cp
+	}
 	if mode != "" {
 		cp.stmt.lockMode = mode
 	}
@@ -16,6 +20,17 @@ func (s *selectBuilder[R]) withLock(mode string, skipLocked bool) SelectLockStep
 	return cp
 }
 
-func (s *selectBuilder[R]) ForUpdate() SelectLockStep[R]  { return s.withLock("FOR UPDATE", false) }
-func (s *selectBuilder[R]) ForShare() SelectLockStep[R]   { return s.withLock("FOR SHARE", false) }
-func (s *selectBuilder[R]) SkipLocked() SelectLockStep[R] { return s.withLock("", true) }
+// ForUpdate adds a FOR UPDATE locking clause to the query.
+func (s SelectLockStep[R]) ForUpdate() SelectLockStep[R] {
+	return wrapLock(s.builder().withLock("FOR UPDATE", false))
+}
+
+// ForShare adds a FOR SHARE locking clause to the query.
+func (s SelectLockStep[R]) ForShare() SelectLockStep[R] {
+	return wrapLock(s.builder().withLock("FOR SHARE", false))
+}
+
+// SkipLocked appends SKIP LOCKED to the locking clause.
+func (s SelectLockStep[R]) SkipLocked() SelectLockStep[R] {
+	return wrapLock(s.builder().withLock("", true))
+}

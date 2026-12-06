@@ -49,6 +49,10 @@ type Dialect interface {
 	// explicit conflict target columns (PostgreSQL yes, SQLite no).
 	requiresConflictTarget() bool
 
+	// supportsSetOpAll reports whether INTERSECT ALL and EXCEPT ALL are
+	// supported (PostgreSQL yes, SQLite no).
+	supportsSetOpAll() bool
+
 	// renderSetOpArm renders one branch of a set operation, wrapping it when
 	// wrap is true so branch-level ORDER BY / LIMIT / OFFSET stay valid SQL.
 	renderSetOpArm(b *builder, arm node, wrap bool)
@@ -104,6 +108,7 @@ func (postgres) placeholder(n int) string        { return "$" + strconv.Itoa(n) 
 func (postgres) supportsReturning() bool         { return true }
 func (postgres) supportsDeleteUsing() bool       { return true }
 func (postgres) requiresConflictTarget() bool    { return true }
+func (postgres) supportsSetOpAll() bool          { return true }
 
 func (postgres) renderSetOpArm(b *builder, arm node, wrap bool) {
 	if !wrap {
@@ -155,6 +160,7 @@ func (sqlite) placeholder(int) string          { return "?" }
 func (sqlite) supportsReturning() bool         { return true }
 func (sqlite) supportsDeleteUsing() bool       { return false }
 func (sqlite) requiresConflictTarget() bool    { return false }
+func (sqlite) supportsSetOpAll() bool          { return false }
 
 func (sqlite) renderSetOpArm(b *builder, arm node, wrap bool) {
 	if !wrap {

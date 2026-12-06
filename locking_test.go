@@ -15,7 +15,7 @@ func TestRowLocking(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		query  SelectFinalStep[Record1[int64]]
+		query  SelectQuery[Record1[int64]]
 		wantPG string
 	}{
 		{

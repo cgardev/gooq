@@ -23,6 +23,7 @@ type Subquery interface {
 // mechanism that lets a SELECT participate as a sub-expression without exposing
 // any new public surface beyond the Subquery marker.
 type subqueryRenderer interface {
+	node
 	renderSubquery(b *builder)
 }
 
@@ -42,6 +43,10 @@ type existsPredicate struct {
 }
 
 func (p *existsPredicate) render(b *builder) {
+	if isNilNode(p.sub) {
+		b.setError(ErrNilOperand)
+		return
+	}
 	if p.negated {
 		b.writeString("NOT EXISTS ")
 	} else {
@@ -73,6 +78,10 @@ type inSubqueryPredicate struct {
 }
 
 func (p *inSubqueryPredicate) render(b *builder) {
+	if isNilNode(p.sub) {
+		b.setError(ErrNilOperand)
+		return
+	}
 	p.operand.render(b)
 	if p.negated {
 		b.writeString(" NOT IN ")
@@ -89,6 +98,10 @@ type scalarSubqueryNode struct {
 }
 
 func (n *scalarSubqueryNode) render(b *builder) {
+	if isNilNode(n.sub) {
+		b.setError(ErrNilOperand)
+		return
+	}
 	n.sub.renderSubquery(b)
 }
 

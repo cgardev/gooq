@@ -51,3 +51,7 @@ var ErrNullKey = errors.New("gooq: SQL NULL key cannot be represented distinctly
 // ErrAmbiguousKeyColumn is returned by FetchMap and FetchGroups when the result
 // set contains multiple columns matching the requested key column name.
 var ErrAmbiguousKeyColumn = errors.New("gooq: ambiguous key column name appears multiple times in result set")
+
+// ErrSetOpUnsupported is recorded when INTERSECT ALL or EXCEPT ALL is rendered
+// for a dialect that does not support it (SQLite).
+var ErrSetOpUnsupported = errors.New("gooq: INTERSECT ALL and EXCEPT ALL are not supported by this dialect")

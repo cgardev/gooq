@@ -10,14 +10,6 @@ import (
 	"strings"
 )
 
-// statement is the minimal rendering surface the free generic result-mapping
-// helpers require. Every typed and untyped statement builder satisfies it
-// through its SQL method, so the helpers accept SELECT queries as well as DML
-// statements that render a RETURNING clause.
-type statement interface {
-	SQL() (string, []any, error)
-}
-
 // FetchInto runs the supplied statement and maps every result row into a new
 // value of the struct type S, returning the resulting slice.
 //
@@ -28,7 +20,10 @@ type statement interface {
 // skipped. Pointer fields and types implementing the standard library
 // sql.Scanner interface are supported, as are values implementing
 // driver.Valuer. The error returned by rows.Err is propagated.
-func FetchInto[S any](ctx context.Context, db Querier, q statement) ([]S, error) {
+func FetchInto[S any](ctx context.Context, db Querier, q Statement) ([]S, error) {
+	if isNilNode(q) {
+		return nil, ErrNilOperand
+	}
 	query, args, err := q.SQL()
 	if err != nil {
 		return nil, err
@@ -59,8 +54,11 @@ func FetchInto[S any](ctx context.Context, db Querier, q statement) ([]S, error)
 // the zero value of S and a nil error when no row matches, the single row when
 // exactly one matches, or ErrTooManyRows when more than one row matches. It
 // stops reading after the second row rather than buffering the entire result.
-func FetchOneInto[S any](ctx context.Context, db Querier, q statement) (S, error) {
+func FetchOneInto[S any](ctx context.Context, db Querier, q Statement) (S, error) {
 	var zero S
+	if isNilNode(q) {
+		return zero, ErrNilOperand
+	}
 	query, args, err := q.SQL()
 	if err != nil {
 		return zero, err
@@ -95,7 +93,7 @@ func FetchOneInto[S any](ctx context.Context, db Querier, q statement) (S, error
 // results by the value of keyColumn cast to K. The keyColumn must name one of
 // the columns selected by the statement. When two rows share a key, the later
 // row overwrites the earlier one.
-func FetchMap[K comparable, S any](ctx context.Context, db Querier, q statement, keyColumn string) (map[K]S, error) {
+func FetchMap[K comparable, S any](ctx context.Context, db Querier, q Statement, keyColumn string) (map[K]S, error) {
 	out := map[K]S{}
 	err := fetchKeyed[K, S](ctx, db, q, keyColumn, func(key K, row S) {
 		out[key] = row
@@ -110,7 +108,7 @@ func FetchMap[K comparable, S any](ctx context.Context, db Querier, q statement,
 // the results by the value of keyColumn cast to K. The keyColumn must name one
 // of the columns selected by the statement. Rows that share a key are appended
 // to the same slice in result order.
-func FetchGroups[K comparable, S any](ctx context.Context, db Querier, q statement, keyColumn string) (map[K][]S, error) {
+func FetchGroups[K comparable, S any](ctx context.Context, db Querier, q Statement, keyColumn string) (map[K][]S, error) {
 	out := map[K][]S{}
 	err := fetchKeyed[K, S](ctx, db, q, keyColumn, func(key K, row S) {
 		out[key] = append(out[key], row)
@@ -124,7 +122,10 @@ func FetchGroups[K comparable, S any](ctx context.Context, db Querier, q stateme
 // fetchKeyed runs the statement and, for every row, maps it into a value of S
 // and extracts the key column as K, invoking collect with the pair. It backs
 // both FetchMap and FetchGroups.
-func fetchKeyed[K comparable, S any](ctx context.Context, db Querier, q statement, keyColumn string, collect func(K, S)) error {
+func fetchKeyed[K comparable, S any](ctx context.Context, db Querier, q Statement, keyColumn string, collect func(K, S)) error {
+	if isNilNode(q) {
+		return ErrNilOperand
+	}
 	query, args, err := q.SQL()
 	if err != nil {
 		return err

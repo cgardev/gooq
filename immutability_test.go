@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func assertStmtSQL(t *testing.T, s statement, wantSQL string, wantArgs ...any) {
+func assertStmtSQL(t *testing.T, s Statement, wantSQL string, wantArgs ...any) {
 	t.Helper()
 	gotSQL, gotArgs, err := s.SQL()
 	if err != nil {

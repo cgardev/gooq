@@ -18,8 +18,12 @@ type builder struct {
 	declareAlias bool
 }
 
-// newBuilder creates a builder bound to the given dialect.
+// newBuilder creates a builder bound to the given dialect, defaulting to
+// PostgreSQL when d is nil.
 func newBuilder(d Dialect) *builder {
+	if d == nil {
+		d = Postgres()
+	}
 	return &builder{dialect: d}
 }
 

@@ -12,11 +12,12 @@ import (
 // alongside a non-nil error holds the results of the steps that ran before the
 // failure. Rendering and execution share no transaction; wrap the call in one by
 // passing a *sql.Tx as the Querier.
-func BatchExec(ctx context.Context, db Querier, steps ...interface {
-	SQL() (string, []any, error)
-}) ([]sql.Result, error) {
+func BatchExec(ctx context.Context, db Querier, steps ...Statement) ([]sql.Result, error) {
 	results := make([]sql.Result, 0, len(steps))
 	for _, step := range steps {
+		if isNilNode(step) {
+			return results, ErrNilOperand
+		}
 		query, args, err := step.SQL()
 		if err != nil {
 			return results, err

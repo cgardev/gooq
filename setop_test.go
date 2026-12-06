@@ -21,8 +21,8 @@ func TestSetOperations(t *testing.T) {
 	tests := []struct {
 		name string
 		// query is rebuilt per case because each set operation derives a new
-		// final step from the same left and right operands.
-		query SelectFinalStep[Record1[int64]]
+		// query from the same left and right operands.
+		query SelectQuery[Record1[int64]]
 		want  string
 	}{
 		{
