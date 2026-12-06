@@ -43,7 +43,7 @@ func Select(fields ...AnyField) SelectFromStep[Record] {
 				targets[i] = new(any)
 			}
 		}
-		if err := rows.Scan(targets...); err != nil {
+		if err := scanRow(rows, targets...); err != nil {
 			return Record{}, err
 		}
 		values := make([]any, len(targets))
@@ -67,7 +67,7 @@ func scanAllColumns(rows *sql.Rows) (Record, error) {
 	for i := range targets {
 		targets[i] = new(any)
 	}
-	if err := rows.Scan(targets...); err != nil {
+	if err := scanRow(rows, targets...); err != nil {
 		return Record{}, err
 	}
 	values := make([]any, len(targets))

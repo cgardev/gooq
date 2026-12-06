@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 )
@@ -56,21 +57,35 @@ func FetchInto[S any](ctx context.Context, db Querier, q statement) ([]S, error)
 
 // FetchOneInto runs the statement and returns a single mapped row. It returns
 // the zero value of S and a nil error when no row matches, the single row when
-// exactly one matches, or ErrTooManyRows when more than one row matches.
+// exactly one matches, or ErrTooManyRows when more than one row matches. It
+// stops reading after the second row rather than buffering the entire result.
 func FetchOneInto[S any](ctx context.Context, db Querier, q statement) (S, error) {
 	var zero S
-	rows, err := FetchInto[S](ctx, db, q)
+	query, args, err := q.SQL()
 	if err != nil {
 		return zero, err
 	}
-	switch len(rows) {
-	case 0:
-		return zero, nil
-	case 1:
-		return rows[0], nil
-	default:
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return zero, err
+	}
+	defer rows.Close()
+
+	mapper, err := newRowMapper[S](rows)
+	if err != nil {
+		return zero, err
+	}
+	if !rows.Next() {
+		return zero, rows.Err()
+	}
+	first, err := mapper.scan(rows)
+	if err != nil {
+		return zero, err
+	}
+	if rows.Next() {
 		return zero, ErrTooManyRows
 	}
+	return first, rows.Err()
 }
 
 // FetchMap runs the statement, maps each row into a value of S, and indexes the
@@ -214,16 +229,25 @@ func buildFieldIndex(structType reflect.Type) map[string][]int {
 	return byName
 }
 
-// columnIndex returns the result-set position of the named column, matched
-// case-insensitively, or an error when the column is not part of the result.
+// columnIndex returns the unique result-set position of the named column,
+// matched case-insensitively, or ErrAmbiguousKeyColumn when multiple columns
+// share that name.
 func (m *rowMapper[S]) columnIndex(column string) (int, error) {
 	target := strings.ToLower(column)
+	found := -1
 	for i, name := range m.columns {
-		if strings.ToLower(name) == target {
-			return i, nil
+		if strings.ToLower(name) != target {
+			continue
 		}
+		if found >= 0 {
+			return 0, fmt.Errorf("%w: %q", ErrAmbiguousKeyColumn, column)
+		}
+		found = i
 	}
-	return 0, fmt.Errorf("gooq: key column %q is not among the selected columns", column)
+	if found < 0 {
+		return 0, fmt.Errorf("gooq: key column %q is not among the selected columns", column)
+	}
+	return found, nil
 }
 
 // scan maps the current row into a new value of S.
@@ -255,29 +279,61 @@ func (m *rowMapper[S]) scanWithRaw(rows *sql.Rows) (S, []any, error) {
 		raw[i] = fieldAddr
 	}
 
-	if err := rows.Scan(targets...); err != nil {
+	if err := scanRow(rows, targets...); err != nil {
 		return result, nil, err
 	}
 	return result, raw, nil
 }
 
-// convertKey turns a scanned key value into the requested key type K. The
-// value originates either from a discarded placeholder (*any) or from a struct
-// field address. Direct assignability is attempted first, then a reflect-based
-// conversion for compatible numeric and string kinds, which keeps integer key
-// columns usable as int64, int, and the like.
+func keyAllowsNull(t reflect.Type) bool {
+	if t == nil || t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface {
+		return true
+	}
+	return t.Kind() == reflect.Struct && t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null")
+}
+
+func checkKeyHashable(v any) error {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return nil
+	}
+	if !rv.Type().Comparable() {
+		return fmt.Errorf("%w: %T is not comparable", ErrUnhashableKey, v)
+	}
+	switch rv.Kind() {
+	case reflect.Float32, reflect.Float64:
+		if math.IsNaN(rv.Float()) {
+			return fmt.Errorf("%w: NaN %T", ErrUnhashableKey, v)
+		}
+	case reflect.Complex64, reflect.Complex128:
+		c := rv.Complex()
+		if math.IsNaN(real(c)) || math.IsNaN(imag(c)) {
+			return fmt.Errorf("%w: NaN %T", ErrUnhashableKey, v)
+		}
+	}
+	return nil
+}
+
+// convertKey turns a scanned key value into the requested key type K, rejecting
+// SQL NULL for non-nullable key types and NaN / unhashable dynamic values.
 func convertKey[K comparable](scanned any) (K, error) {
 	var zero K
+	keyType := reflect.TypeFor[K]()
 	value := dereference(scanned)
 
 	if value == nil {
+		if !keyAllowsNull(keyType) {
+			return zero, fmt.Errorf("%w: %s", ErrNullKey, keyType)
+		}
 		return zero, nil
+	}
+	if err := checkKeyHashable(value); err != nil {
+		return zero, err
 	}
 	if typed, ok := value.(K); ok {
 		return typed, nil
 	}
 
-	keyType := reflect.TypeOf(zero)
 	source := reflect.ValueOf(value)
 	if keyType != nil && source.Type().ConvertibleTo(keyType) {
 		return source.Convert(keyType).Interface().(K), nil

@@ -412,52 +412,52 @@ func (s *selectBuilder[R]) Fetch(ctx context.Context, db Querier) ([]R, error) {
 	return out, rows.Err()
 }
 
-func (s *selectBuilder[R]) FetchOne(ctx context.Context, db Querier) (R, error) {
+// fetchAtMostOne executes the query and stops after the second row so
+// single-row fetches fail fast with ErrTooManyRows without buffering the entire
+// result set.
+func (s *selectBuilder[R]) fetchAtMostOne(ctx context.Context, db Querier) (R, bool, error) {
 	var zero R
-	rows, err := s.Fetch(ctx, db)
+	query, args, err := s.SQL()
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
-	switch len(rows) {
-	case 0:
-		return zero, nil
-	case 1:
-		return rows[0], nil
-	default:
-		return zero, ErrTooManyRows
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return zero, false, err
 	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		return zero, false, rows.Err()
+	}
+	first, err := s.scan(rows)
+	if err != nil {
+		return zero, false, err
+	}
+	if rows.Next() {
+		return zero, false, ErrTooManyRows
+	}
+	return first, true, rows.Err()
+}
+
+func (s *selectBuilder[R]) FetchOne(ctx context.Context, db Querier) (R, error) {
+	row, _, err := s.fetchAtMostOne(ctx, db)
+	return row, err
 }
 
 func (s *selectBuilder[R]) FetchSingle(ctx context.Context, db Querier) (R, error) {
-	var zero R
-	rows, err := s.Fetch(ctx, db)
+	row, ok, err := s.fetchAtMostOne(ctx, db)
 	if err != nil {
-		return zero, err
+		return row, err
 	}
-	switch len(rows) {
-	case 0:
-		return zero, sql.ErrNoRows
-	case 1:
-		return rows[0], nil
-	default:
-		return zero, ErrTooManyRows
+	if !ok {
+		return row, sql.ErrNoRows
 	}
+	return row, nil
 }
 
 // FetchOptional returns the single row and true, the zero value and false when
 // the query matches no row, or ErrTooManyRows when it matches more than one.
 func (s *selectBuilder[R]) FetchOptional(ctx context.Context, db Querier) (R, bool, error) {
-	var zero R
-	rows, err := s.Fetch(ctx, db)
-	if err != nil {
-		return zero, false, err
-	}
-	switch len(rows) {
-	case 0:
-		return zero, false, nil
-	case 1:
-		return rows[0], true, nil
-	default:
-		return zero, false, ErrTooManyRows
-	}
+	return s.fetchAtMostOne(ctx, db)
 }

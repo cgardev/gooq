@@ -39,3 +39,15 @@ var ErrMissingConflictTarget = errors.New("gooq: ON CONFLICT DO UPDATE requires 
 // ErrRawArgMismatch is recorded when a RawValue fragment contains a different
 // number of '?' bind markers than supplied arguments.
 var ErrRawArgMismatch = errors.New("gooq: raw SQL placeholder count does not match argument count")
+
+// ErrUnhashableKey is returned by FetchMap and FetchGroups when a key value is
+// NaN or otherwise not comparable as a Go map key.
+var ErrUnhashableKey = errors.New("gooq: map key value is unhashable or non-reflexive")
+
+// ErrNullKey is returned by FetchMap and FetchGroups when a SQL NULL key cannot
+// be represented distinctly by the requested non-nullable key type K.
+var ErrNullKey = errors.New("gooq: SQL NULL key cannot be represented distinctly by non-nullable key type")
+
+// ErrAmbiguousKeyColumn is returned by FetchMap and FetchGroups when the result
+// set contains multiple columns matching the requested key column name.
+var ErrAmbiguousKeyColumn = errors.New("gooq: ambiguous key column name appears multiple times in result set")
