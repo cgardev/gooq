@@ -81,6 +81,11 @@ var ErrNestedTxOptions = errors.New("gooq: nested savepoint transactions cannot 
 // implement BeginTx and is not an active *sql.Tx.
 var ErrTxUnsupported = errors.New("gooq: underlying Querier does not support BeginTx")
 
+// ErrConcurrentSavepoint is returned when a second nested Tx is started
+// concurrently on the same transactional *DB while an earlier sibling savepoint
+// is still active.
+var ErrConcurrentSavepoint = errors.New("gooq: concurrent sibling savepoint on the same transaction")
+
 // ErrInvalidChunkSize is returned by BulkInsert when a non-positive chunk size
 // is configured.
 var ErrInvalidChunkSize = errors.New("gooq: bulk insert chunk size must be positive")

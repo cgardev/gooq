@@ -160,4 +160,97 @@ func TestDBTxAndNestedSavepoints(t *testing.T) {
 			t.Errorf("client.TxResult(nil) err = %v, want ErrNilOperand", err)
 		}
 	})
+
+	t.Run("savepoint release failure rolls back, rollback failure skips release, concurrent sibling rejected", func(t *testing.T) {
+		resetFake()
+		rawDB := openFakeDB()
+		defer rawDB.Close()
+
+		var ops []string
+		// 1. Concurrent sibling savepoint rejected with ErrConcurrentSavepoint.
+		client := New(rawDB, SQLite(), WithHooks(ExecuteHookFuncs{
+			AfterFunc: func(_ context.Context, ev ExecuteEvent) {
+				ops = append(ops, ev.SQL)
+			},
+		}))
+		err := client.Tx(ctx, func(tx *DB) error {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			doneA := make(chan error, 1)
+			go func() {
+				doneA <- tx.Tx(ctx, func(a *DB) error {
+					close(started)
+					<-release
+					return nil
+				})
+			}()
+			<-started
+			errB := tx.Tx(ctx, func(b *DB) error { return nil })
+			close(release)
+			if errA := <-doneA; errA != nil {
+				return errA
+			}
+			if !errors.Is(errB, ErrConcurrentSavepoint) {
+				t.Errorf("concurrent sibling err = %v, want ErrConcurrentSavepoint", errB)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("concurrent test outer err: %v", err)
+		}
+
+		// 2. When ROLLBACK TO fails, RELEASE is NOT executed.
+		ops = nil
+		rbFailClient := New(rawDB, SQLite(), WithHooks(ExecuteHookFuncs{
+			BeforeFunc: func(ctx context.Context, ev ExecuteEvent) context.Context {
+				if ev.SQL == `ROLLBACK TO SAVEPOINT "_gooq_sp_1"` {
+					c, cancel := context.WithCancel(ctx)
+					cancel()
+					return c
+				}
+				return ctx
+			},
+			AfterFunc: func(_ context.Context, ev ExecuteEvent) {
+				ops = append(ops, ev.SQL)
+			},
+		}))
+		_ = rbFailClient.Tx(ctx, func(tx *DB) error {
+			return tx.Tx(ctx, func(sp *DB) error {
+				return errors.New("inner fail")
+			})
+		})
+		for _, op := range ops {
+			if op == `RELEASE SAVEPOINT "_gooq_sp_1"` {
+				t.Errorf("RELEASE executed after failed ROLLBACK TO: %v", ops)
+			}
+		}
+
+		// 3. When RELEASE fails (canceled nested ctx), ROLLBACK TO runs via WithoutCancel.
+		ops = nil
+		relFailClient := New(rawDB, SQLite(), WithHooks(ExecuteHookFuncs{
+			AfterFunc: func(_ context.Context, ev ExecuteEvent) {
+				ops = append(ops, ev.SQL)
+			},
+		}))
+		_ = relFailClient.Tx(ctx, func(tx *DB) error {
+			nCtx, cancel := context.WithCancel(ctx)
+			err := tx.Tx(nCtx, func(sp *DB) error {
+				cancel()
+				return nil
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("canceled release err = %v, want context.Canceled", err)
+			}
+			return nil
+		})
+		foundRB := false
+		for _, op := range ops {
+			if op == `ROLLBACK TO SAVEPOINT "_gooq_sp_1"` {
+				foundRB = true
+			}
+		}
+		if !foundRB {
+			t.Errorf("expected ROLLBACK TO after failed RELEASE, ops = %v", ops)
+		}
+	})
 }

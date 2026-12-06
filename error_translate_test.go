@@ -87,4 +87,14 @@ func TestTranslateError(t *testing.T) {
 	if got := TranslateError(unknownSQLite); got != unknownSQLite {
 		t.Errorf("unmapped SQLite error modified: %v", got)
 	}
+
+	// Struct with nil embedded pointer containing Code field must not panic.
+	if got := TranslateError(nilEmbeddedError{}); got == nil {
+		t.Error("expected non-nil error")
+	}
 }
+
+type nilEmbeddedFields struct{ Code string }
+type nilEmbeddedError struct{ *nilEmbeddedFields }
+
+func (nilEmbeddedError) Error() string { return "nil embedded" }

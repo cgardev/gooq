@@ -19,17 +19,17 @@ func fetchAnyRows[R any](ctx context.Context, db Querier, q Statement, scan func
 	defer rows.Close()
 
 	if !rows.Next() {
-		return zero, false, rows.Err()
+		return zero, false, TranslateError(rows.Err())
 	}
 	first, err := scan(rows)
 	if err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if err := rows.Close(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if err := rows.Err(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	return first, true, nil
 }
@@ -60,7 +60,7 @@ func fetchSeqRows[R any](ctx context.Context, db Querier, q Statement, scan func
 			}
 		}
 		if err := rows.Err(); err != nil {
-			yield(zero, err)
+			yield(zero, TranslateError(err))
 		}
 	}
 }

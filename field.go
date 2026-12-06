@@ -173,5 +173,5 @@ func (f field[T]) SetSubquery(sub SelectQuery[Record1[T]]) Assignment {
 // NewField builds a typed column field qualified by the owning table's name or
 // alias. Generated table code calls this for each column.
 func NewField[T any](base TableImpl, name string) Field[T] {
-	return field[T]{expr: &columnNode{qualifier: base.Qualifier(), name: name}, name: name}
+	return field[T]{expr: newColumnNode(base, name), name: name}
 }

@@ -155,7 +155,7 @@ func (t temporalField) AddSeconds(count int) Field[time.Time] { return t.add(par
 
 // NewTemporalField builds a qualified temporal column field.
 func NewTemporalField(base TableImpl, name string) TemporalField {
-	return temporalField{field: field[time.Time]{expr: &columnNode{qualifier: base.Qualifier(), name: name}, name: name}}
+	return temporalField{field: field[time.Time]{expr: newColumnNode(base, name), name: name}}
 }
 
 // CurrentTimestamp returns the CURRENT_TIMESTAMP standard SQL value: the

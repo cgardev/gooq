@@ -95,12 +95,13 @@ func WithRenderMapping(m RenderMapping) DBOption {
 // against it directly while automatically inheriting its dialect, identifier
 // mapping, hooks, and error translation.
 type DB struct {
-	querier   Querier
-	dialect   Dialect
-	hooks     []ExecuteHook
-	mapping   RenderMapping
-	txDepth   int
-	spCounter *atomic.Uint64
+	querier     Querier
+	dialect     Dialect
+	hooks       []ExecuteHook
+	mapping     RenderMapping
+	txDepth     int
+	spCounter   *atomic.Uint64
+	childActive *atomic.Bool
 }
 
 // New creates a *DB bound to q and dialect d (defaulting to Postgres when d is
@@ -110,8 +111,9 @@ func New(q Querier, d Dialect, opts ...DBOption) *DB {
 		d = Postgres()
 	}
 	db := &DB{
-		querier: q,
-		dialect: d,
+		querier:     q,
+		dialect:     d,
+		childActive: &atomic.Bool{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -125,6 +127,11 @@ func (db *DB) clone() *DB {
 	cp := *db
 	cp.hooks = append([]ExecuteHook(nil), db.hooks...)
 	cp.mapping = cloneRenderMapping(db.mapping)
+	// Preserve childActive on WithHooks/WithRenderMapping clones inside the same
+	// tx level so sibling clones cannot bypass concurrent-savepoint detection.
+	if cp.childActive == nil {
+		cp.childActive = &atomic.Bool{}
+	}
 	return &cp
 }
 
@@ -222,7 +229,15 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql
 	rows, err := db.querier.QueryContext(ctx, query, args...)
 	ev.Duration = time.Since(start)
 	ev.Err = TranslateError(err)
+	// Close rows if an After hook panics so the connection never leaks.
+	afterDone := false
+	defer func() {
+		if !afterDone && rows != nil {
+			_ = rows.Close()
+		}
+	}()
 	db.runAfter(ctx, ev)
+	afterDone = true
 	return rows, ev.Err
 }
 

@@ -58,20 +58,31 @@ func extractSQLState(err error) string {
 	return extractPQCode(err)
 }
 
-// extractPQCode inspects wrapped errors for a lib/pq-style exported string
-// field named Code of length 5 without importing github.com/lib/pq.
+// extractPQCode inspects wrapped errors for a lib/pq-style direct exported
+// string field named Code of length 5 without importing github.com/lib/pq.
+// Iterating direct fields avoids reflect.Value.FieldByName panicking on nil
+// embedded struct pointers.
 func extractPQCode(err error) string {
 	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
 		rv := reflect.ValueOf(cur)
-		if rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		if rv.Kind() == reflect.Pointer {
+			if rv.IsNil() {
+				continue
+			}
 			rv = rv.Elem()
 		}
 		if rv.Kind() != reflect.Struct {
 			continue
 		}
-		field := rv.FieldByName("Code")
-		if field.IsValid() && field.Kind() == reflect.String && field.Len() == 5 {
-			return field.String()
+		rt := rv.Type()
+		for i := 0; i < rt.NumField(); i++ {
+			sf := rt.Field(i)
+			if sf.Name == "Code" && sf.IsExported() {
+				fv := rv.Field(i)
+				if fv.Kind() == reflect.String && fv.Len() == 5 {
+					return fv.String()
+				}
+			}
 		}
 	}
 	return ""

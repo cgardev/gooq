@@ -44,13 +44,41 @@ func TestDBClientDialectMappingAndHooks(t *testing.T) {
 			t.Errorf("args = %#v", args)
 		}
 
-		// Explicit .Using(Postgres()) overrides client default dialect.
-		explicitPG, _, err := sqliteClient.SQL(q.Using(Postgres()))
+		// Explicit .Using(Postgres()) survives compound set operations.
+		compSQL, _, err := sqliteClient.SQL(q.Using(Postgres()).IntersectAll(q))
 		if err != nil {
-			t.Fatalf("explicit Using err: %v", err)
+			t.Fatalf("explicit Using + IntersectAll err: %v", err)
 		}
-		if want := `SELECT "book"."title" FROM "book" WHERE "book"."id" = $1`; explicitPG != want {
-			t.Errorf("explicit Using = %q, want %q", explicitPG, want)
+		if compSQL != `SELECT "book"."title" FROM "book" WHERE "book"."id" = $1 INTERSECT ALL SELECT "book"."title" FROM "book" WHERE "book"."id" = $2` {
+			t.Errorf("compSQL = %q", compSQL)
+		}
+
+		// RenderMapping must not rewrite table aliases that collide with mapped table names.
+		aliasedTbl := NewTable("t").WithAlias("u")
+		aliasedID := NewField[int64](aliasedTbl, "id")
+		aliasClient := New(nil, Postgres(), WithRenderMapping(RenderMapping{
+			Tables: map[string]string{"u": "users2"},
+		}))
+		aliasSQL, _, err := aliasClient.SQL(Select1(aliasedID).From(aliasedTbl))
+		if err != nil {
+			t.Fatalf("aliased mapping err: %v", err)
+		}
+		if want := `SELECT "u"."id" FROM "t" "u"`; aliasSQL != want {
+			t.Errorf("aliased SQL = %q, want %q", aliasSQL, want)
+		}
+
+		// Panic inside After hook closes *sql.Rows so MaxOpenConns(1) does not leak.
+		rawDB.SetMaxOpenConns(1)
+		panicClient := New(rawDB, SQLite(), WithHooks(ExecuteHookFuncs{
+			AfterFunc: func(context.Context, ExecuteEvent) { panic("after boom") },
+		}))
+		queueRows([]string{"x"}, []driver.Value{int64(1)})
+		func() {
+			defer func() { _ = recover() }()
+			_, _ = panicClient.QueryContext(ctx, "SELECT 1")
+		}()
+		if inUse := rawDB.Stats().InUse; inUse != 0 {
+			t.Errorf("InUse after After-hook panic = %d, want 0", inUse)
 		}
 
 		// Executing query against sqliteClient automatically renders SQLite SQL.

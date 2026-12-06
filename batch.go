@@ -77,6 +77,9 @@ func prepareBatchStmt(ctx context.Context, db Querier, query string) (*sql.Stmt,
 	if wrapped, ok := db.(*DB); ok {
 		raw = wrapped.querier
 	}
+	if isNilInterface(raw) {
+		return nil, false, ErrNilDB
+	}
 	prep, ok := raw.(stmtPreparer)
 	if !ok {
 		return nil, false, nil
@@ -110,7 +113,8 @@ func execPreparedBatch(ctx context.Context, db Querier, query string, prepared *
 
 func execPreparedOne(ctx context.Context, wrapped *DB, query string, prepared *sql.Stmt, args []any) (sql.Result, error) {
 	if wrapped == nil {
-		return prepared.ExecContext(ctx, args...)
+		res, err := prepared.ExecContext(ctx, args...)
+		return res, TranslateError(err)
 	}
 	ev := ExecuteEvent{
 		SQL:     query,
@@ -135,7 +139,7 @@ func execUnpreparedBatch(ctx context.Context, db Querier, query string, expected
 		}
 		res, err := db.ExecContext(ctx, query, args...)
 		if err != nil {
-			return results, err
+			return results, TranslateError(err)
 		}
 		results = append(results, res)
 	}
@@ -232,9 +236,11 @@ func BulkInsert[T any](
 			return total, err
 		}
 		if res != nil {
-			if n, err := res.RowsAffected(); err == nil {
-				total += n
+			n, err := res.RowsAffected()
+			if err != nil {
+				return total, err
 			}
+			total += n
 		}
 	}
 	return total, nil

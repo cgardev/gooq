@@ -156,10 +156,14 @@ func runMR03Suite(t *testing.T, ctx context.Context, rawDB *sql.DB, d gooq.Diale
 			t.Errorf("not-null err = %v, want ErrNotNullViolation", err)
 		}
 
-		// Foreign key violation
+		// Foreign key violation (both Exec and RETURNING Fetch cursor finish)
 		_, err = gooq.InsertInto(child).Columns2(cID, cParentID).Values(1, 9999).Execute(ctx, client)
 		if !errors.Is(err, gooq.ErrForeignKeyViolation) {
 			t.Errorf("fk err = %v, want ErrForeignKeyViolation", err)
+		}
+		_, err = gooq.InsertInto(child).Columns2(cID, cParentID).Values(2, 9999).Returning1(cID).Fetch(ctx, client)
+		if !errors.Is(err, gooq.ErrForeignKeyViolation) {
+			t.Errorf("fk returning err = %v, want ErrForeignKeyViolation", err)
 		}
 	})
 

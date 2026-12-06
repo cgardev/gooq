@@ -151,8 +151,15 @@ func TestBatchBindPreparedAndUnprepared(t *testing.T) {
 		if _, err := BatchBind(ctx, nil, tmpl); !errors.Is(err, ErrNilDB) {
 			t.Errorf("nil db err = %v, want ErrNilDB", err)
 		}
+		var typedNilDB *sql.DB
+		if _, err := BatchBind(ctx, New(typedNilDB, SQLite()), tmpl, []any{"A", 1.0}); !errors.Is(err, ErrNilDB) {
+			t.Errorf("typed-nil *sql.DB err = %v, want ErrNilDB", err)
+		}
 		if _, err := BatchBind(ctx, &batchRecordingDB{}, nil); !errors.Is(err, ErrNilOperand) {
 			t.Errorf("nil stmt err = %v, want ErrNilOperand", err)
+		}
+		if _, err := BatchBind(ctx, failingQuerier{err: &fakeSQLiteErr{code: 1555}}, tmpl, []any{"A", 1.0}); !errors.Is(err, ErrUniqueViolation) {
+			t.Errorf("unprepared error translation err = %v, want ErrUniqueViolation", err)
 		}
 	})
 }
@@ -209,4 +216,22 @@ func TestBulkInsertChunkingAndGuards(t *testing.T) {
 	if _, err := BulkInsert(ctx, db2, Book, cols, items, func(item) []any { return []any{"short"} }); !errors.Is(err, ErrColumnValueMismatch) {
 		t.Errorf("short row err = %v, want ErrColumnValueMismatch", err)
 	}
+	noRowsDB := noRowsResultQuerier{}
+	if _, err := BulkInsert(ctx, noRowsDB, Book, cols, items[:1], rowFn); err == nil {
+		t.Errorf("expected RowsAffected error from ResultNoRows, got nil")
+	}
 }
+
+type noRowsResultQuerier struct{}
+
+func (noRowsResultQuerier) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, errors.New("unused")
+}
+func (noRowsResultQuerier) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	return errRowsAffectedResult{}, nil
+}
+
+type errRowsAffectedResult struct{}
+
+func (errRowsAffectedResult) LastInsertId() (int64, error) { return 0, errors.New("no id") }
+func (errRowsAffectedResult) RowsAffected() (int64, error) { return 0, errors.New("no rows affected") }

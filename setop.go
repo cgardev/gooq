@@ -78,8 +78,9 @@ func (s *selectBuilder[R]) combineSetOp(op string, other SelectQuery[R]) *select
 		right: right.clone().queryNode(),
 	}
 	return &selectBuilder[R]{
-		setOp:   combined,
-		scan:    s.scan,
-		dialect: s.dialect,
+		setOp:           combined,
+		scan:            s.scan,
+		dialect:         s.dialect,
+		dialectExplicit: s.dialectExplicit,
 	}
 }

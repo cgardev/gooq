@@ -116,6 +116,7 @@ func (db *DB) TxOpts(ctx context.Context, opts *sql.TxOptions, fn func(tx *DB) e
 	child.querier = sqlTx
 	child.txDepth = 1
 	child.spCounter = &atomic.Uint64{}
+	child.childActive = &atomic.Bool{}
 	return runSQLTx(sqlTx, func() error { return fn(child) })
 }
 
@@ -174,14 +175,23 @@ func (db *DB) execSavepoint(ctx context.Context, verb, name string) error {
 }
 
 func (db *DB) rollbackSavepoint(ctx context.Context, name string) error {
-	rbErr := db.execSavepoint(ctx, "ROLLBACK TO SAVEPOINT", name)
-	relErr := db.execSavepoint(ctx, "RELEASE SAVEPOINT", name)
-	return errors.Join(rbErr, relErr)
+	if rbErr := db.execSavepoint(ctx, "ROLLBACK TO SAVEPOINT", name); rbErr != nil {
+		// Never release the savepoint when rollback failed; releasing would
+		// merge un-rolled-back writes into the enclosing transaction.
+		return rbErr
+	}
+	return db.execSavepoint(ctx, "RELEASE SAVEPOINT", name)
 }
 
 func (db *DB) runSavepoint(ctx context.Context, opts *sql.TxOptions, fn func(tx *DB) error) error {
 	if opts != nil {
 		return ErrNestedTxOptions
+	}
+	if db.childActive != nil && !db.childActive.CompareAndSwap(false, true) {
+		return ErrConcurrentSavepoint
+	}
+	if db.childActive != nil {
+		defer db.childActive.Store(false)
 	}
 	counter := db.spCounter
 	if counter == nil {
@@ -195,22 +205,30 @@ func (db *DB) runSavepoint(ctx context.Context, opts *sql.TxOptions, fn func(tx 
 	child := db.clone()
 	child.txDepth = db.txDepth + 1
 	child.spCounter = counter
+	child.childActive = &atomic.Bool{}
 
-	done := false
+	released := false
 	defer func() {
-		if !done {
+		if !released {
 			_ = db.rollbackSavepoint(context.WithoutCancel(ctx), spName)
 		}
 	}()
 
 	if err := fn(child); err != nil {
-		done = true
+		released = true
 		if rbErr := db.rollbackSavepoint(context.WithoutCancel(ctx), spName); rbErr != nil {
 			return errors.Join(err, rbErr)
 		}
 		return err
 	}
 
-	done = true
-	return db.execSavepoint(ctx, "RELEASE SAVEPOINT", spName)
+	if err := db.execSavepoint(ctx, "RELEASE SAVEPOINT", spName); err != nil {
+		released = true
+		if rbErr := db.rollbackSavepoint(context.WithoutCancel(ctx), spName); rbErr != nil {
+			return errors.Join(err, rbErr)
+		}
+		return err
+	}
+	released = true
+	return nil
 }

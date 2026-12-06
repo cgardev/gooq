@@ -21,11 +21,17 @@ func fetchRows[R any](ctx context.Context, db Querier, q Statement, scan func(*s
 	for rows.Next() {
 		r, err := scan(rows)
 		if err != nil {
-			return nil, err
+			return nil, TranslateError(err)
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, TranslateError(err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, TranslateError(err)
+	}
+	return out, nil
 }
 
 func fetchAtMostOneRows[R any](ctx context.Context, db Querier, q Statement, scan func(*sql.Rows) (R, error)) (R, bool, error) {
@@ -41,17 +47,26 @@ func fetchAtMostOneRows[R any](ctx context.Context, db Querier, q Statement, sca
 	defer rows.Close()
 
 	if !rows.Next() {
-		return zero, false, rows.Err()
+		if err := rows.Err(); err != nil {
+			return zero, false, TranslateError(err)
+		}
+		if err := rows.Close(); err != nil {
+			return zero, false, TranslateError(err)
+		}
+		return zero, false, nil
 	}
 	first, err := scan(rows)
 	if err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
 	}
 	if rows.Next() {
 		return zero, false, ErrTooManyRows
 	}
 	if err := rows.Err(); err != nil {
-		return zero, false, err
+		return zero, false, TranslateError(err)
+	}
+	if err := rows.Close(); err != nil {
+		return zero, false, TranslateError(err)
 	}
 	return first, true, nil
 }
