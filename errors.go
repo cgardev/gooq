@@ -77,6 +77,10 @@ var ErrNilDB = errors.New("gooq: database handle must not be nil")
 // enclosing transaction's isolation level or read-only mode.
 var ErrNestedTxOptions = errors.New("gooq: nested savepoint transactions cannot override sql.TxOptions")
 
+// ErrTxUnsupported is returned when *DB.Tx is called on a Querier that does not
+// implement BeginTx and is not an active *sql.Tx.
+var ErrTxUnsupported = errors.New("gooq: underlying Querier does not support BeginTx")
+
 // ErrInvalidChunkSize is returned by BulkInsert when a non-positive chunk size
 // is configured.
 var ErrInvalidChunkSize = errors.New("gooq: bulk insert chunk size must be positive")
