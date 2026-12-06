@@ -3,6 +3,7 @@ package gooq
 import (
 	"context"
 	"database/sql"
+	"iter"
 )
 
 // Statement is any SQL statement that renders SQL and bind arguments. Every
@@ -23,6 +24,10 @@ type SelectQuery[R any] interface {
 	FetchOne(ctx context.Context, db Querier) (R, error)
 	FetchSingle(ctx context.Context, db Querier) (R, error)
 	FetchOptional(ctx context.Context, db Querier) (R, bool, error)
+	FetchAny(ctx context.Context, db Querier) (R, bool, error)
+	FetchSeq(ctx context.Context, db Querier) iter.Seq2[R, error]
+	FetchExists(ctx context.Context, db Querier) (bool, error)
+	FetchCount(ctx context.Context, db Querier) (int64, error)
 	selectCore() *selectBuilder[R]
 }
 

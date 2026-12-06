@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"iter"
 	"math"
 	"reflect"
 	"strings"
@@ -55,38 +56,159 @@ func FetchInto[S any](ctx context.Context, db Querier, q Statement) ([]S, error)
 // exactly one matches, or ErrTooManyRows when more than one row matches. It
 // stops reading after the second row rather than buffering the entire result.
 func FetchOneInto[S any](ctx context.Context, db Querier, q Statement) (S, error) {
+	row, _, err := fetchAtMostOneInto[S](ctx, db, q)
+	return row, err
+}
+
+func fetchAtMostOneInto[S any](ctx context.Context, db Querier, q Statement) (S, bool, error) {
 	var zero S
 	if isNilNode(q) {
-		return zero, ErrNilOperand
+		return zero, false, ErrNilOperand
 	}
 	query, args, err := q.SQL()
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
 	defer rows.Close()
 
 	mapper, err := newRowMapper[S](rows)
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
 	if !rows.Next() {
-		return zero, rows.Err()
+		return zero, false, rows.Err()
 	}
 	first, err := mapper.scan(rows)
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
 	if rows.Next() {
-		return zero, ErrTooManyRows
+		return zero, false, ErrTooManyRows
 	}
 	if err := rows.Err(); err != nil {
-		return zero, err
+		return zero, false, err
 	}
-	return first, nil
+	return first, true, nil
+}
+
+func fetchSingleInto[S any](ctx context.Context, db Querier, q Statement) (S, error) {
+	row, ok, err := fetchAtMostOneInto[S](ctx, db, q)
+	if err != nil {
+		return row, err
+	}
+	if !ok {
+		return row, sql.ErrNoRows
+	}
+	return row, nil
+}
+
+func fetchAnyInto[S any](ctx context.Context, db Querier, q Statement) (S, bool, error) {
+	var zero S
+	if isNilNode(q) {
+		return zero, false, ErrNilOperand
+	}
+	query, args, err := q.SQL()
+	if err != nil {
+		return zero, false, err
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return zero, false, err
+	}
+	defer rows.Close()
+
+	mapper, err := newRowMapper[S](rows)
+	if err != nil {
+		return zero, false, err
+	}
+	if !rows.Next() {
+		return zero, false, rows.Err()
+	}
+	first, err := mapper.scan(rows)
+	if err != nil {
+		return zero, false, err
+	}
+	return first, true, nil
+}
+
+func fetchSeqInto[S any](ctx context.Context, db Querier, q Statement) iter.Seq2[S, error] {
+	return func(yield func(S, error) bool) {
+		var zero S
+		if isNilNode(q) {
+			yield(zero, ErrNilOperand)
+			return
+		}
+		query, args, err := q.SQL()
+		if err != nil {
+			yield(zero, err)
+			return
+		}
+		rows, err := db.QueryContext(ctx, query, args...)
+		if err != nil {
+			yield(zero, err)
+			return
+		}
+		defer rows.Close()
+
+		mapper, err := newRowMapper[S](rows)
+		if err != nil {
+			yield(zero, err)
+			return
+		}
+		for rows.Next() {
+			row, err := mapper.scan(rows)
+			if err != nil {
+				yield(zero, err)
+				return
+			}
+			if !yield(row, nil) {
+				return
+			}
+		}
+		if err := rows.Err(); err != nil {
+			yield(zero, err)
+		}
+	}
+}
+
+func fetchMapBy[S any, K comparable](ctx context.Context, db Querier, q Statement, keyFn func(S) K) (map[K]S, error) {
+	if keyFn == nil {
+		return nil, ErrNilOperand
+	}
+	out := map[K]S{}
+	for row, err := range fetchSeqInto[S](ctx, db, q) {
+		if err != nil {
+			return nil, err
+		}
+		key := keyFn(row)
+		if err := checkKeyHashable(key); err != nil {
+			return nil, err
+		}
+		out[key] = row
+	}
+	return out, nil
+}
+
+func fetchGroupsBy[S any, K comparable](ctx context.Context, db Querier, q Statement, keyFn func(S) K) (map[K][]S, error) {
+	if keyFn == nil {
+		return nil, ErrNilOperand
+	}
+	out := map[K][]S{}
+	for row, err := range fetchSeqInto[S](ctx, db, q) {
+		if err != nil {
+			return nil, err
+		}
+		key := keyFn(row)
+		if err := checkKeyHashable(key); err != nil {
+			return nil, err
+		}
+		out[key] = append(out[key], row)
+	}
+	return out, nil
 }
 
 // FetchMap runs the statement, maps each row into a value of S, and indexes the
