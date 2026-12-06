@@ -12,9 +12,22 @@ type setOpStmt struct {
 	op    string // "UNION", "UNION ALL", "INTERSECT", or "EXCEPT"
 	left  node
 	right node
+	err   error
+}
+
+func (s *setOpStmt) clone() *setOpStmt {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	return &cp
 }
 
 func (s *setOpStmt) render(b *builder) {
+	if s.err != nil {
+		b.setError(s.err)
+		return
+	}
 	s.left.render(b)
 	b.writeString(" ")
 	b.writeString(s.op)
@@ -23,17 +36,24 @@ func (s *setOpStmt) render(b *builder) {
 }
 
 // combineSetOp builds a new selectBuilder that renders the set operation between
-// the receiver and the other query. The left side's scan closure and dialect
-// are preserved so Fetch returns the same RecordN row type, mapping every merged
-// row through the left projection.
+// cloned snapshots of the receiver and the other query.
 func (s *selectBuilder[R]) combineSetOp(op string, other SelectFinalStep[R]) SelectFinalStep[R] {
+	if isNilNode(other) {
+		return &selectBuilder[R]{
+			setOp:   &setOpStmt{op: op, err: ErrNilOperand},
+			scan:    s.scan,
+			dialect: s.dialect,
+		}
+	}
 	right, ok := other.(*selectBuilder[R])
 	if !ok {
-		// Every SelectFinalStep is produced by the SelectN constructors, so the
-		// concrete type is always *selectBuilder[R]; this guard keeps the seal.
-		return s
+		return &selectBuilder[R]{
+			setOp:   &setOpStmt{op: op, err: ErrNilOperand},
+			scan:    s.scan,
+			dialect: s.dialect,
+		}
 	}
-	combined := &setOpStmt{op: op, left: s.queryNode(), right: right.queryNode()}
+	combined := &setOpStmt{op: op, left: s.clone().queryNode(), right: right.clone().queryNode()}
 	return &selectBuilder[R]{
 		setOp:   combined,
 		scan:    s.scan,

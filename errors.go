@@ -19,3 +19,15 @@ var ErrEmptyInsert = errors.New("gooq: INSERT has no columns or values")
 // ErrColumnValueMismatch is recorded when an inserted row has a different number
 // of values than there are columns.
 var ErrColumnValueMismatch = errors.New("gooq: column count does not match value count")
+
+// ErrNilTable is recorded when a statement clause requiring a table receives a
+// nil or typed-nil Table.
+var ErrNilTable = errors.New("gooq: table must not be nil")
+
+// ErrNilOperand is recorded when a required query operand (such as a projection
+// field, subquery, or set-operation branch) is nil.
+var ErrNilOperand = errors.New("gooq: operand must not be nil")
+
+// ErrInvalidAssignment is recorded when an assignment list is empty or contains
+// a nil assignment.
+var ErrInvalidAssignment = errors.New("gooq: assignment must not be nil or empty")

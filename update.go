@@ -15,9 +15,28 @@ type updateStmt struct {
 	fromTable string
 	where     node
 	returning *returningClause
+	err       error
+}
+
+func (s *updateStmt) clone() *updateStmt {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.assignments = append([]node(nil), s.assignments...)
+	cp.returning = s.returning.clone()
+	return &cp
 }
 
 func (s *updateStmt) render(b *builder) {
+	if s.err != nil {
+		b.setError(s.err)
+		return
+	}
+	if len(s.assignments) == 0 {
+		b.setError(ErrInvalidAssignment)
+		return
+	}
 	b.writeString("UPDATE ")
 	b.writeIdentifier(s.tableName)
 	b.writeString(" SET ")
@@ -86,47 +105,74 @@ type updateBuilder struct {
 
 // Update begins an UPDATE of the given table.
 func Update(t Table) UpdateSetStep {
+	stmt := &updateStmt{}
+	if isNilTable(t) {
+		stmt.err = ErrNilTable
+	} else {
+		stmt.tableName = t.TableName()
+	}
 	return &updateBuilder{
-		stmt:    &updateStmt{tableName: t.TableName()},
+		stmt:    stmt,
 		dialect: Postgres(),
+	}
+}
+
+func (b *updateBuilder) clone() *updateBuilder {
+	return &updateBuilder{
+		stmt:    b.stmt.clone(),
+		dialect: b.dialect,
 	}
 }
 
 func (b *updateBuilder) render(bld *builder) { b.stmt.render(bld) }
 
 func (b *updateBuilder) Set(a Assignment) UpdateSetMoreStep {
-	b.stmt.assignments = append(b.stmt.assignments, a)
-	return b
+	cp := b.clone()
+	if isNilNode(a) {
+		cp.stmt.err = ErrInvalidAssignment
+		return cp
+	}
+	cp.stmt.assignments = append(cp.stmt.assignments, a)
+	return cp
 }
 
 func (b *updateBuilder) From(t Table) UpdateWhereStep {
-	b.stmt.fromTable = t.TableName()
-	return b
+	cp := b.clone()
+	if isNilTable(t) {
+		cp.stmt.err = ErrNilTable
+		return cp
+	}
+	cp.stmt.fromTable = t.TableName()
+	return cp
 }
 
 func (b *updateBuilder) Where(c Condition) UpdateConditionStep {
-	b.stmt.where = c
-	return b
+	cp := b.clone()
+	if !isNilNode(c) {
+		cp.stmt.where = c
+	}
+	return cp
 }
 
-func (b *updateBuilder) And(c Condition) UpdateConditionStep {
-	b.stmt.where = &boolPredicate{op: "AND", parts: []node{b.stmt.where, c}}
-	return b
+func (b *updateBuilder) whereBool(op string, c Condition) UpdateConditionStep {
+	cp := b.clone()
+	cp.stmt.where = combineBool(cp.stmt.where, op, c)
+	return cp
 }
 
-func (b *updateBuilder) Or(c Condition) UpdateConditionStep {
-	b.stmt.where = &boolPredicate{op: "OR", parts: []node{b.stmt.where, c}}
-	return b
-}
+func (b *updateBuilder) And(c Condition) UpdateConditionStep { return b.whereBool("AND", c) }
+func (b *updateBuilder) Or(c Condition) UpdateConditionStep  { return b.whereBool("OR", c) }
 
 func (b *updateBuilder) Returning(cols ...AnyField) UpdateFinalStep {
-	b.stmt.returning = newReturning(cols)
-	return b
+	cp := b.clone()
+	cp.stmt.returning = newReturning(cols)
+	return cp
 }
 
 func (b *updateBuilder) Using(d Dialect) UpdateFinalStep {
-	b.dialect = d
-	return b
+	cp := b.clone()
+	cp.dialect = d
+	return cp
 }
 
 func (b *updateBuilder) SQL() (string, []any, error) { return b.SQLFor(b.dialect) }

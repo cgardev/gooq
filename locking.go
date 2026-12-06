@@ -5,17 +5,17 @@ package gooq
 // after LIMIT and OFFSET by the active dialect: PostgreSQL emits it, while
 // SQLite omits it because it has no row-locking clause.
 
-func (s *selectBuilder[R]) ForUpdate() SelectLockStep[R] {
-	s.stmt.lockMode = "FOR UPDATE"
-	return s
+func (s *selectBuilder[R]) withLock(mode string, skipLocked bool) SelectLockStep[R] {
+	cp := s.clone()
+	if mode != "" {
+		cp.stmt.lockMode = mode
+	}
+	if skipLocked {
+		cp.stmt.skipLocked = true
+	}
+	return cp
 }
 
-func (s *selectBuilder[R]) ForShare() SelectLockStep[R] {
-	s.stmt.lockMode = "FOR SHARE"
-	return s
-}
-
-func (s *selectBuilder[R]) SkipLocked() SelectLockStep[R] {
-	s.stmt.skipLocked = true
-	return s
-}
+func (s *selectBuilder[R]) ForUpdate() SelectLockStep[R]  { return s.withLock("FOR UPDATE", false) }
+func (s *selectBuilder[R]) ForShare() SelectLockStep[R]   { return s.withLock("FOR SHARE", false) }
+func (s *selectBuilder[R]) SkipLocked() SelectLockStep[R] { return s.withLock("", true) }

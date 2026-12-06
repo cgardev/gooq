@@ -20,22 +20,24 @@ func WithTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) (err err
 		return err
 	}
 
+	// Track completion explicitly so abnormal exits (panic, panic(nil), or
+	// runtime.Goexit from t.Fatal/t.Skip) always roll back and release the
+	// pooled connection.
+	done := false
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			// Roll back before re-raising so the connection is not left with an
-			// open transaction. A rollback error is intentionally discarded
-			// because the panic is the primary failure.
+		if !done {
 			_ = tx.Rollback()
-			panic(recovered)
 		}
 	}()
 
 	if err = fn(tx); err != nil {
+		done = true
 		if rollbackErr := tx.Rollback(); rollbackErr != nil {
 			return errors.Join(err, rollbackErr)
 		}
 		return err
 	}
 
+	done = true
 	return tx.Commit()
 }

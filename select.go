@@ -151,9 +151,32 @@ type selectStmt struct {
 	// SQLite.
 	lockMode   string
 	skipLocked bool
+	err        error
+}
+
+func (s *selectStmt) clone() *selectStmt {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.projection = append([]node(nil), s.projection...)
+	cp.groupBy = append([]node(nil), s.groupBy...)
+	cp.orderBy = append([]node(nil), s.orderBy...)
+	if len(s.joins) > 0 {
+		cp.joins = make([]*joinClause, len(s.joins))
+		for i, j := range s.joins {
+			jc := *j
+			cp.joins[i] = &jc
+		}
+	}
+	return &cp
 }
 
 func (s *selectStmt) render(b *builder) {
+	if s.err != nil {
+		b.setError(s.err)
+		return
+	}
 	b.writeString("SELECT ")
 	if s.distinct {
 		b.writeString("DISTINCT ")
@@ -197,38 +220,50 @@ type joinClause struct {
 }
 
 func (j *joinClause) render(b *builder) {
+	if isNilNode(j.tbl) {
+		b.setError(ErrNilTable)
+		return
+	}
 	b.writeString(" ")
 	b.writeString(j.kind)
 	b.writeString(" ")
 	j.tbl.render(b)
 	if j.on != nil {
+		if isNilNode(j.on) {
+			b.setError(ErrNilOperand)
+			return
+		}
 		b.writeString(" ON ")
 		j.on.render(b)
 	}
 }
 
-// selectBuilder is the single concrete type implementing the entire SELECT step
-// chain. Methods mutate the underlying statement and return the receiver typed
-// as the next legal step. The scan closure, captured by the generic SelectN
-// constructor, maps a result row to R.
-//
-// A selectBuilder may instead carry a set-operation node, produced by Union and
-// its siblings. When set, the statement renders that combined query rather than
-// a plain SELECT, while the captured scan closure still maps each merged row
-// to R.
+// selectBuilder implements the SELECT step chain using copy-on-write cloning so
+// branching a partially built query never mutates earlier variants.
 type selectBuilder[R any] struct {
-	stmt        *selectStmt
-	setOp       *setOpStmt
-	scan        func(*sql.Rows) (R, error)
-	dialect     Dialect
-	pendingJoin *joinClause
+	stmt       *selectStmt
+	setOp      *setOpStmt
+	scan       func(*sql.Rows) (R, error)
+	dialect    Dialect
+	hasPending bool
 }
 
 func newSelect[R any](projection []node, scan func(*sql.Rows) (R, error)) *selectBuilder[R] {
+	stmt := &selectStmt{projection: append([]node(nil), projection...)}
 	return &selectBuilder[R]{
-		stmt:    &selectStmt{projection: projection},
+		stmt:    stmt,
 		scan:    scan,
 		dialect: Postgres(),
+	}
+}
+
+func (s *selectBuilder[R]) clone() *selectBuilder[R] {
+	return &selectBuilder[R]{
+		stmt:       s.stmt.clone(),
+		setOp:      s.setOp.clone(),
+		scan:       s.scan,
+		dialect:    s.dialect,
+		hasPending: s.hasPending,
 	}
 }
 
@@ -244,20 +279,30 @@ func (s *selectBuilder[R]) queryNode() node {
 func (s *selectBuilder[R]) render(b *builder) { s.queryNode().render(b) }
 
 func (s *selectBuilder[R]) Distinct() SelectFromStep[R] {
-	s.stmt.distinct = true
-	return s
+	cp := s.clone()
+	cp.stmt.distinct = true
+	return cp
 }
 
 func (s *selectBuilder[R]) From(t Table) SelectJoinStep[R] {
-	s.stmt.from = t
-	return s
+	cp := s.clone()
+	if isNilTable(t) {
+		cp.stmt.err = ErrNilTable
+		return cp
+	}
+	cp.stmt.from = t
+	return cp
 }
 
 func (s *selectBuilder[R]) addJoin(kind string, t Table) SelectOnStep[R] {
+	cp := s.clone()
+	if isNilTable(t) {
+		cp.stmt.err = ErrNilTable
+	}
 	j := &joinClause{kind: kind, tbl: t}
-	s.stmt.joins = append(s.stmt.joins, j)
-	s.pendingJoin = j
-	return s
+	cp.stmt.joins = append(cp.stmt.joins, j)
+	cp.hasPending = true
+	return cp
 }
 
 func (s *selectBuilder[R]) Join(t Table) SelectOnStep[R]      { return s.addJoin("JOIN", t) }
@@ -266,59 +311,73 @@ func (s *selectBuilder[R]) LeftJoin(t Table) SelectOnStep[R]  { return s.addJoin
 func (s *selectBuilder[R]) RightJoin(t Table) SelectOnStep[R] { return s.addJoin("RIGHT JOIN", t) }
 
 func (s *selectBuilder[R]) On(c Condition) SelectJoinStep[R] {
-	if s.pendingJoin != nil {
-		s.pendingJoin.on = c
+	cp := s.clone()
+	if cp.hasPending && len(cp.stmt.joins) > 0 {
+		cp.stmt.joins[len(cp.stmt.joins)-1].on = c
+		cp.hasPending = false
 	}
-	return s
+	return cp
 }
 
 func (s *selectBuilder[R]) Where(c Condition) SelectConditionStep[R] {
-	s.stmt.where = c
-	return s
+	cp := s.clone()
+	if !isNilNode(c) {
+		cp.stmt.where = c
+	}
+	return cp
 }
 
-func (s *selectBuilder[R]) And(c Condition) SelectConditionStep[R] {
-	s.stmt.where = &boolPredicate{op: "AND", parts: []node{s.stmt.where, c}}
-	return s
+func (s *selectBuilder[R]) whereBool(op string, c Condition) SelectConditionStep[R] {
+	cp := s.clone()
+	cp.stmt.where = combineBool(cp.stmt.where, op, c)
+	return cp
 }
 
-func (s *selectBuilder[R]) Or(c Condition) SelectConditionStep[R] {
-	s.stmt.where = &boolPredicate{op: "OR", parts: []node{s.stmt.where, c}}
-	return s
-}
+func (s *selectBuilder[R]) And(c Condition) SelectConditionStep[R] { return s.whereBool("AND", c) }
+func (s *selectBuilder[R]) Or(c Condition) SelectConditionStep[R]  { return s.whereBool("OR", c) }
 
 func (s *selectBuilder[R]) GroupBy(fields ...AnyField) SelectHavingStep[R] {
+	cp := s.clone()
 	for _, f := range fields {
-		s.stmt.groupBy = append(s.stmt.groupBy, f)
+		cp.stmt.groupBy = append(cp.stmt.groupBy, f)
 	}
-	return s
+	return cp
 }
 
 func (s *selectBuilder[R]) Having(c Condition) SelectOrderByStep[R] {
-	s.stmt.having = c
-	return s
+	cp := s.clone()
+	if !isNilNode(c) {
+		cp.stmt.having = c
+	}
+	return cp
 }
 
 func (s *selectBuilder[R]) OrderBy(orders ...OrderField) SelectLimitStep[R] {
+	cp := s.clone()
 	for _, o := range orders {
-		s.stmt.orderBy = append(s.stmt.orderBy, o)
+		cp.stmt.orderBy = append(cp.stmt.orderBy, o)
 	}
-	return s
+	return cp
 }
 
 func (s *selectBuilder[R]) Limit(n int64) SelectLimitStep[R] {
-	s.stmt.limit = &n
-	return s
+	cp := s.clone()
+	v := n
+	cp.stmt.limit = &v
+	return cp
 }
 
 func (s *selectBuilder[R]) Offset(n int64) SelectLimitStep[R] {
-	s.stmt.offset = &n
-	return s
+	cp := s.clone()
+	v := n
+	cp.stmt.offset = &v
+	return cp
 }
 
 func (s *selectBuilder[R]) Using(d Dialect) SelectFinalStep[R] {
-	s.dialect = d
-	return s
+	cp := s.clone()
+	cp.dialect = d
+	return cp
 }
 
 func (s *selectBuilder[R]) SQL() (string, []any, error) {
