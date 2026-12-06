@@ -51,7 +51,15 @@ var publishedGo = time.Date(2015, time.October, 26, 12, 0, 0, 0, time.UTC)
 // created once in TestMain so the suite starts only one container; each test
 // then runs inside its own transaction and rolls it back, which keeps the tests
 // isolated while remaining fast.
-var sharedDB *sql.DB
+var (
+	sharedDB  *sql.DB
+	sharedDSN string
+)
+
+func requirePGEnv() bool {
+	v := os.Getenv("GOOQ_REQUIRE_PG")
+	return v != "" && v != "0" && v != "false"
+}
 
 // defaultPostgresImage is the container image used when GOOQ_PG_IMAGE is not set.
 // The library supports the latest two PostgreSQL majors (18 and 17); the suite is
@@ -80,7 +88,7 @@ func TestMain(m *testing.M) {
 
 func runSuite(m *testing.M) int {
 	flag.Parse()
-	if testing.Short() {
+	if testing.Short() && !requirePGEnv() {
 		return m.Run()
 	}
 
@@ -96,6 +104,10 @@ func runSuite(m *testing.M) int {
 		),
 	)
 	if err != nil {
+		if requirePGEnv() {
+			log.Printf("integration: PostgreSQL startup required but failed: %v", err)
+			return 1
+		}
 		log.Printf("integration: PostgreSQL unavailable, tests will skip: %v", err)
 		return m.Run()
 	}
@@ -110,6 +122,7 @@ func runSuite(m *testing.M) int {
 		log.Printf("integration: connection string: %v", err)
 		return 1
 	}
+	sharedDSN = dsn
 
 	sharedDB, err = sql.Open("pgx", dsn)
 	if err != nil {
