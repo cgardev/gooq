@@ -139,14 +139,14 @@ respectively.
 ## Raw expressions
 
 When a needed operator is not exposed, drop to raw SQL. `Raw[T]` builds a typed
-field from a SQL fragment, `RawValue[T]` wraps a literal value as a bound
-placeholder, and `RawCondition` builds a condition. `Concat` joins fields with
-the `||` operator.
+field from a SQL fragment, `RawValue[T]` splices verbatim SQL containing `?`
+bind placeholders, and `RawCondition` builds a condition. `Concat` joins fields
+with the `||` operator.
 
 ```go
 expr := gooq.Raw[float64]("ROUND(book.price, 0)")
 cond := gooq.RawCondition("book.attributes ? 'featured'")
-bound := gooq.RawValue[int64](42)
+bound := gooq.RawValue[int64]("CAST(? AS BIGINT)", int64(42))
 ```
 
 A `Raw` fragment is emitted verbatim with no placeholder translation, so it must
