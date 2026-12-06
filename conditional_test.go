@@ -28,11 +28,11 @@ func TestNullIf(t *testing.T) {
 func TestGreatestLeast(t *testing.T) {
 	g := Greatest(Book.Price, 10.0)
 	assertSQL(t, Postgres(), g, `GREATEST("book"."price", $1)`, 10.0)
-	assertSQL(t, SQLite(), g, `GREATEST("book"."price", ?)`, 10.0)
+	assertSQL(t, SQLite(), g, `MAX("book"."price", ?)`, 10.0)
 
 	l := Least(Book.Price, Book.Price.Add(1))
 	assertSQL(t, Postgres(), l, `LEAST("book"."price", ("book"."price" + $1))`, float64(1))
-	assertSQL(t, SQLite(), l, `LEAST("book"."price", ("book"."price" + ?))`, float64(1))
+	assertSQL(t, SQLite(), l, `MIN("book"."price", ("book"."price" + ?))`, float64(1))
 }
 
 // TestCase verifies the searched CASE builder, including a bound THEN value, a
@@ -63,7 +63,7 @@ func TestCase(t *testing.T) {
 
 	// A CASE with no ELSE omits the ELSE fragment entirely.
 	expr3 := Case[int64]().When(Book.ID.EQ(1), 100).End()
-	assertSQL(t, Postgres(), expr3, `CASE WHEN "book"."id" = $1 THEN $2 END`, int64(1), int64(100))
+	assertSQL(t, Postgres(), expr3, `CASE WHEN "book"."id" = $1 THEN CAST($2 AS BIGINT) END`, int64(1), int64(100))
 	assertSQL(t, SQLite(), expr3, `CASE WHEN "book"."id" = ? THEN ? END`, int64(1), int64(100))
 }
 

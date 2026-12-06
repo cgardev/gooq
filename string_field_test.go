@@ -38,15 +38,15 @@ func TestConcatAcceptsFieldString(t *testing.T) {
 // clause on both dialects.
 func TestStringContainsFamily(t *testing.T) {
 	contains := Book.Title.Contains("Go")
-	assertSQL(t, Postgres(), contains, `"book"."title" LIKE $1 ESCAPE '\'`, "%Go%")
+	assertSQL(t, Postgres(), contains, `"book"."title" LIKE $1 ESCAPE E'\\'`, "%Go%")
 	assertSQL(t, SQLite(), contains, `"book"."title" LIKE ? ESCAPE '\'`, "%Go%")
 
 	starts := Book.Title.StartsWith("The")
-	assertSQL(t, Postgres(), starts, `"book"."title" LIKE $1 ESCAPE '\'`, "The%")
+	assertSQL(t, Postgres(), starts, `"book"."title" LIKE $1 ESCAPE E'\\'`, "The%")
 	assertSQL(t, SQLite(), starts, `"book"."title" LIKE ? ESCAPE '\'`, "The%")
 
 	ends := Book.Title.EndsWith("Language")
-	assertSQL(t, Postgres(), ends, `"book"."title" LIKE $1 ESCAPE '\'`, "%Language")
+	assertSQL(t, Postgres(), ends, `"book"."title" LIKE $1 ESCAPE E'\\'`, "%Language")
 	assertSQL(t, SQLite(), ends, `"book"."title" LIKE ? ESCAPE '\'`, "%Language")
 }
 
@@ -55,7 +55,7 @@ func TestStringContainsFamily(t *testing.T) {
 // so the text always matches itself.
 func TestStringContainsEscapesWildcards(t *testing.T) {
 	c := Book.Title.Contains(`50%_off\now`)
-	assertSQL(t, Postgres(), c, `"book"."title" LIKE $1 ESCAPE '\'`, `%50\%\_off\\now%`)
+	assertSQL(t, Postgres(), c, `"book"."title" LIKE $1 ESCAPE E'\\'`, `%50\%\_off\\now%`)
 	assertSQL(t, SQLite(), c, `"book"."title" LIKE ? ESCAPE '\'`, `%50\%\_off\\now%`)
 }
 

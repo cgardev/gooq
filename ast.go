@@ -240,6 +240,10 @@ type concatExpr struct {
 }
 
 func (e *concatExpr) render(b *builder) {
+	if len(e.parts) == 0 {
+		b.writeString("''")
+		return
+	}
 	b.writeString("(")
 	for i, part := range e.parts {
 		if i > 0 {

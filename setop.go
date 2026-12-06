@@ -23,16 +23,27 @@ func (s *setOpStmt) clone() *setOpStmt {
 	return &cp
 }
 
+func setOpArmNeedsWrap(arm node) bool {
+	switch a := arm.(type) {
+	case *selectStmt:
+		return len(a.orderBy) > 0 || a.limit != nil || a.offset != nil || a.lockMode != ""
+	case *setOpStmt:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *setOpStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
 		return
 	}
-	s.left.render(b)
+	b.dialect.renderSetOpArm(b, s.left, setOpArmNeedsWrap(s.left))
 	b.writeString(" ")
 	b.writeString(s.op)
 	b.writeString(" ")
-	s.right.render(b)
+	b.dialect.renderSetOpArm(b, s.right, setOpArmNeedsWrap(s.right))
 }
 
 // combineSetOp builds a new selectBuilder that renders the set operation between

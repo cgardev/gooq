@@ -17,7 +17,7 @@ import (
 // SELECT may be used as a sub-expression (EXISTS, IN, or scalar) at any point in
 // its construction.
 type SelectFromStep[R any] interface {
-	Subquery
+	SelectWhereStep[R]
 	From(t Table) SelectJoinStep[R]
 	// Distinct marks the query as SELECT DISTINCT. It is idempotent and may be
 	// called before From.

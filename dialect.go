@@ -45,6 +45,14 @@ type Dialect interface {
 	// rendered. PostgreSQL supports it; SQLite does not.
 	supportsDeleteUsing() bool
 
+	// requiresConflictTarget reports whether ON CONFLICT DO UPDATE requires
+	// explicit conflict target columns (PostgreSQL yes, SQLite no).
+	requiresConflictTarget() bool
+
+	// renderSetOpArm renders one branch of a set operation, wrapping it when
+	// wrap is true so branch-level ORDER BY / LIMIT / OFFSET stay valid SQL.
+	renderSetOpArm(b *builder, arm node, wrap bool)
+
 	// renderUpsert writes the conflict-resolution tail of an INSERT statement,
 	// covering everything from ON CONFLICT onward.
 	renderUpsert(b *builder, u *upsertClause)
@@ -95,6 +103,17 @@ func (postgres) quoteIdentifier(p string) string { return quoteWith(p, '"') }
 func (postgres) placeholder(n int) string        { return "$" + strconv.Itoa(n) }
 func (postgres) supportsReturning() bool         { return true }
 func (postgres) supportsDeleteUsing() bool       { return true }
+func (postgres) requiresConflictTarget() bool    { return true }
+
+func (postgres) renderSetOpArm(b *builder, arm node, wrap bool) {
+	if !wrap {
+		arm.render(b)
+		return
+	}
+	b.writeString("(")
+	arm.render(b)
+	b.writeString(")")
+}
 
 func (postgres) boolLiteral(v bool) string {
 	if v {
@@ -135,6 +154,17 @@ func (sqlite) quoteIdentifier(p string) string { return quoteWith(p, '"') }
 func (sqlite) placeholder(int) string          { return "?" }
 func (sqlite) supportsReturning() bool         { return true }
 func (sqlite) supportsDeleteUsing() bool       { return false }
+func (sqlite) requiresConflictTarget() bool    { return false }
+
+func (sqlite) renderSetOpArm(b *builder, arm node, wrap bool) {
+	if !wrap {
+		arm.render(b)
+		return
+	}
+	b.writeString("SELECT * FROM (")
+	arm.render(b)
+	b.writeString(")")
+}
 func (sqlite) boolLiteral(v bool) string {
 	if v {
 		return "1"
@@ -162,6 +192,16 @@ func (d sqlite) renderUpsert(b *builder, u *upsertClause) {
 
 // renderOnConflict writes the PostgreSQL/SQLite "ON CONFLICT ... DO ..." tail.
 func renderOnConflict(b *builder, d Dialect, u *upsertClause) {
+	if !u.doNothing {
+		if len(u.conflictCols) == 0 && d.requiresConflictTarget() {
+			b.setError(ErrMissingConflictTarget)
+			return
+		}
+		if len(u.assignments) == 0 {
+			b.setError(ErrInvalidAssignment)
+			return
+		}
+	}
 	b.writeString(" ON CONFLICT")
 	if len(u.conflictCols) > 0 {
 		b.writeString(" (")
@@ -179,6 +219,10 @@ func renderOnConflict(b *builder, d Dialect, u *upsertClause) {
 	}
 	b.writeString(" DO UPDATE SET ")
 	for i, a := range u.assignments {
+		if isNilNode(a) {
+			b.setError(ErrInvalidAssignment)
+			return
+		}
 		if i > 0 {
 			b.writeString(", ")
 		}

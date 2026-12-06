@@ -31,3 +31,11 @@ var ErrNilOperand = errors.New("gooq: operand must not be nil")
 // ErrInvalidAssignment is recorded when an assignment list is empty or contains
 // a nil assignment.
 var ErrInvalidAssignment = errors.New("gooq: assignment must not be nil or empty")
+
+// ErrMissingConflictTarget is recorded when ON CONFLICT DO UPDATE is rendered
+// without conflict target columns on a dialect that requires them (PostgreSQL).
+var ErrMissingConflictTarget = errors.New("gooq: ON CONFLICT DO UPDATE requires conflict target columns")
+
+// ErrRawArgMismatch is recorded when a RawValue fragment contains a different
+// number of '?' bind markers than supplied arguments.
+var ErrRawArgMismatch = errors.New("gooq: raw SQL placeholder count does not match argument count")

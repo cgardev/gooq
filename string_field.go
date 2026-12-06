@@ -170,6 +170,12 @@ func (p *likeEscapedPredicate) render(b *builder) {
 	p.operand.render(b)
 	b.writeString(" LIKE ")
 	p.pattern.render(b)
+	if b.dialect.Name() == "postgres" {
+		// E'\\' guarantees a single literal backslash under both
+		// standard_conforming_strings=on and standard_conforming_strings=off.
+		b.writeString(" ESCAPE E'\\\\'")
+		return
+	}
 	b.writeString(" ESCAPE '\\'")
 }
 
