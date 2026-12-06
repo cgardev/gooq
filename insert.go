@@ -5,13 +5,15 @@ import (
 	"database/sql"
 )
 
-// upsertClause is the conflict-resolution tail of an INSERT statement. Its
-// rendering is delegated to the active dialect, which emits the PostgreSQL and
-// SQLite ON CONFLICT ... DO ... form.
+// upsertClause is the conflict-resolution tail of an INSERT statement.
 type upsertClause struct {
-	conflictCols []string
-	doNothing    bool
-	assignments  []Assignment
+	conflictCols   []string
+	constraintName string
+	targetWhere    node
+	doNothing      bool
+	assignments    []Assignment
+	updateWhere    node
+	err            error
 }
 
 func (u *upsertClause) clone() *upsertClause {
@@ -24,12 +26,12 @@ func (u *upsertClause) clone() *upsertClause {
 	return &cp
 }
 
-// returningClause renders a RETURNING projection, or records an error when the
-// dialect does not support it. Columns are emitted unqualified, which is the
-// conventional and portable form. An empty column list renders RETURNING *.
+// returningClause renders a RETURNING projection, preserving expressions and
+// aliases while rendering bare table columns unqualified for portability. An
+// empty field list renders RETURNING *.
 type returningClause struct {
-	cols []string
-	err  error
+	fields []node
+	err    error
 }
 
 func (r *returningClause) clone() *returningClause {
@@ -37,9 +39,32 @@ func (r *returningClause) clone() *returningClause {
 		return nil
 	}
 	return &returningClause{
-		cols: append([]string(nil), r.cols...),
-		err:  r.err,
+		fields: append([]node(nil), r.fields...),
+		err:    r.err,
 	}
+}
+
+func renderReturningItem(b *builder, item node) {
+	inner := item
+	if u, ok := item.(interface{ unwrapExpr() node }); ok {
+		inner = u.unwrapExpr()
+	}
+	if col, ok := inner.(*columnNode); ok {
+		b.writeIdentifier(col.name)
+		return
+	}
+	if alias, ok := inner.(*aliasNode); ok {
+		if col, ok := alias.inner.(*columnNode); ok {
+			b.writeIdentifier(col.name)
+			b.writeString(" AS ")
+			b.writeIdentifier(alias.alias)
+			return
+		}
+	}
+	prev := b.declareAlias
+	b.declareAlias = true
+	item.render(b)
+	b.declareAlias = prev
 }
 
 func (r *returningClause) render(b *builder) {
@@ -52,19 +77,18 @@ func (r *returningClause) render(b *builder) {
 		return
 	}
 	b.writeString(" RETURNING ")
-	if len(r.cols) == 0 {
+	if len(r.fields) == 0 {
 		b.writeString("*")
 		return
 	}
-	for i, c := range r.cols {
+	for i, f := range r.fields {
 		if i > 0 {
 			b.writeString(", ")
 		}
-		b.writeIdentifier(c)
+		renderReturningItem(b, f)
 	}
 }
 
-// newReturning builds a returning clause from a column list.
 func newReturning(cols []AnyField) *returningClause {
 	rc := &returningClause{}
 	for _, c := range cols {
@@ -72,7 +96,7 @@ func newReturning(cols []AnyField) *returningClause {
 			rc.err = ErrNilOperand
 			return rc
 		}
-		rc.cols = append(rc.cols, c.Name())
+		rc.fields = append(rc.fields, c)
 	}
 	return rc
 }
@@ -102,13 +126,10 @@ type insertStmt struct {
 	columns       []string
 	rows          *rowNode
 	defaultValues bool
-	// source, when set, supplies the inserted rows from a SELECT statement
-	// ("INSERT INTO t (cols) SELECT ..."), rendered into the same builder as the
-	// outer statement so placeholder numbering stays correct.
-	source    Subquery
-	upsert    *upsertClause
-	returning *returningClause
-	err       error
+	source        Subquery
+	upsert        *upsertClause
+	returning     *returningClause
+	err           error
 }
 
 func (s *insertStmt) clone() *insertStmt {
@@ -173,8 +194,6 @@ func (s *insertStmt) render(b *builder) {
 	s.renderTail(b)
 }
 
-// renderColumns writes the parenthesized column list, prefixed with a single
-// leading space: " (col1, col2, ...)".
 func (s *insertStmt) renderColumns(b *builder) {
 	b.writeString(" (")
 	for i, c := range s.columns {
@@ -195,60 +214,237 @@ func (s *insertStmt) renderTail(b *builder) {
 	}
 }
 
-// InsertSetStep is the entry state after INSERT INTO.
-type InsertSetStep interface {
-	Columns(cols ...AnyField) InsertValuesStep
-	Set(a Assignment) InsertSetMoreStep
-	DefaultValues() InsertFinalStep
-}
+// Concrete INSERT step structs encode legal clause order while supporting Go
+// 1.27 generic methods directly on each step.
 
-// InsertValuesStep accepts one or more value rows, or a SELECT statement whose
-// rows are inserted ("INSERT INTO t (cols) SELECT ...").
-type InsertValuesStep interface {
-	InsertOnConflictStep
-	Values(values ...any) InsertValuesStep
-	// Select supplies the inserted rows from a subquery rather than literal
-	// value rows. The source SELECT is rendered into the same builder as the
-	// INSERT, so its bind arguments interleave correctly.
-	Select(sub Subquery) InsertReturningStep
-}
-
-// InsertSetMoreStep accepts further column assignments.
-type InsertSetMoreStep interface {
-	InsertOnConflictStep
-	Set(a Assignment) InsertSetMoreStep
-}
-
-// InsertOnConflictStep allows attaching conflict-resolution behavior.
-type InsertOnConflictStep interface {
-	InsertReturningStep
-	OnConflict(cols ...AnyField) InsertConflictActionStep
-	OnConflictDoNothing() InsertReturningStep
-	OnDuplicateKeyUpdate(assignments ...Assignment) InsertReturningStep
-}
-
-// InsertConflictActionStep chooses the action for an ON CONFLICT target.
-type InsertConflictActionStep interface {
-	DoNothing() InsertReturningStep
-	DoUpdateSet(assignments ...Assignment) InsertReturningStep
+// InsertFinalStep is the terminal state of an INSERT statement.
+type InsertFinalStep struct {
+	b *insertBuilder
 }
 
 // InsertReturningStep allows a RETURNING clause before terminal execution.
-type InsertReturningStep interface {
+type InsertReturningStep struct {
 	InsertFinalStep
-	Returning(cols ...AnyField) InsertFinalStep
 }
 
-// InsertFinalStep is the terminal state.
-type InsertFinalStep interface {
-	node
-	SQL() (string, []any, error)
-	SQLFor(d Dialect) (string, []any, error)
-	Using(d Dialect) InsertFinalStep
-	Execute(ctx context.Context, db Querier) (sql.Result, error)
+// InsertOnConflictStep allows attaching conflict-resolution behavior.
+type InsertOnConflictStep struct {
+	InsertReturningStep
 }
 
-// insertBuilder implements the entire INSERT step chain.
+// InsertConflictActionStep chooses the action for an ON CONFLICT target.
+type InsertConflictActionStep struct {
+	b *insertBuilder
+}
+
+// InsertConflictTargetStep allows attaching a partial-index WHERE predicate to
+// an ON CONFLICT (cols...) target before choosing DO NOTHING or DO UPDATE.
+type InsertConflictTargetStep struct {
+	InsertConflictActionStep
+}
+
+// InsertConflictUpdateStep allows chaining additional Set assignments or a
+// DO UPDATE ... WHERE filter before RETURNING or execution.
+type InsertConflictUpdateStep struct {
+	InsertReturningStep
+}
+
+// InsertSetMoreStep accepts further column assignments.
+type InsertSetMoreStep struct {
+	InsertOnConflictStep
+}
+
+// InsertValuesStep accepts value rows or a source SELECT statement.
+type InsertValuesStep struct {
+	InsertOnConflictStep
+}
+
+// InsertSetStep is the entry state after INSERT INTO.
+type InsertSetStep struct {
+	b *insertBuilder
+}
+
+func wrapInsertFinal(b *insertBuilder) InsertFinalStep { return InsertFinalStep{b: b} }
+func wrapInsertReturning(b *insertBuilder) InsertReturningStep {
+	return InsertReturningStep{InsertFinalStep: wrapInsertFinal(b)}
+}
+func wrapInsertOnConflict(b *insertBuilder) InsertOnConflictStep {
+	return InsertOnConflictStep{InsertReturningStep: wrapInsertReturning(b)}
+}
+func wrapInsertConflictAction(b *insertBuilder) InsertConflictActionStep {
+	return InsertConflictActionStep{b: b}
+}
+func wrapInsertConflictTarget(b *insertBuilder) InsertConflictTargetStep {
+	return InsertConflictTargetStep{InsertConflictActionStep: wrapInsertConflictAction(b)}
+}
+func wrapInsertConflictUpdate(b *insertBuilder) InsertConflictUpdateStep {
+	return InsertConflictUpdateStep{InsertReturningStep: wrapInsertReturning(b)}
+}
+func wrapInsertSetMore(b *insertBuilder) InsertSetMoreStep {
+	return InsertSetMoreStep{InsertOnConflictStep: wrapInsertOnConflict(b)}
+}
+func wrapInsertValues(b *insertBuilder) InsertValuesStep {
+	return InsertValuesStep{InsertOnConflictStep: wrapInsertOnConflict(b)}
+}
+func wrapInsertSet(b *insertBuilder) InsertSetStep { return InsertSetStep{b: b} }
+
+func nilInsertBuilder() *insertBuilder {
+	return &insertBuilder{stmt: &insertStmt{err: ErrNilOperand}, dialect: Postgres()}
+}
+
+func (s InsertFinalStep) builder() *insertBuilder {
+	if s.b == nil {
+		return nilInsertBuilder()
+	}
+	return s.b
+}
+
+func (s InsertFinalStep) render(b *builder)                       { s.builder().render(b) }
+func (s InsertFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
+func (s InsertFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+
+// Using selects the dialect used by SQL and Execute.
+func (s InsertFinalStep) Using(d Dialect) InsertFinalStep {
+	return wrapInsertFinal(s.builder().using(d))
+}
+
+// Execute runs the INSERT statement via ExecContext.
+func (s InsertFinalStep) Execute(ctx context.Context, db Querier) (sql.Result, error) {
+	return s.builder().execute(ctx, db)
+}
+
+// Returning adds a dynamic RETURNING clause producing Record rows.
+func (s InsertReturningStep) Returning(cols ...AnyField) ReturningStep[Record] {
+	return makeReturningDynamic(s.builder().attachReturning, cols)
+}
+
+// Returning1 adds a typed 1-column RETURNING clause.
+func (s InsertReturningStep) Returning1[T1 any](f1 Field[T1]) ReturningStep[Record1[T1]] {
+	return makeReturning1(s.builder().attachReturning, f1)
+}
+
+// Returning2 adds a typed 2-column RETURNING clause.
+func (s InsertReturningStep) Returning2[T1, T2 any](f1 Field[T1], f2 Field[T2]) ReturningStep[Record2[T1, T2]] {
+	return makeReturning2(s.builder().attachReturning, f1, f2)
+}
+
+// Returning3 adds a typed 3-column RETURNING clause.
+func (s InsertReturningStep) Returning3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) ReturningStep[Record3[T1, T2, T3]] {
+	return makeReturning3(s.builder().attachReturning, f1, f2, f3)
+}
+
+// Returning4 adds a typed 4-column RETURNING clause.
+func (s InsertReturningStep) Returning4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
+	return makeReturning4(s.builder().attachReturning, f1, f2, f3, f4)
+}
+
+// Returning5 adds a typed 5-column RETURNING clause.
+func (s InsertReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
+	return makeReturning5(s.builder().attachReturning, f1, f2, f3, f4, f5)
+}
+
+// Returning6 adds a typed 6-column RETURNING clause.
+func (s InsertReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5], f6 Field[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
+	return makeReturning6(s.builder().attachReturning, f1, f2, f3, f4, f5, f6)
+}
+
+// OnConflict specifies the conflict target columns for an upsert clause.
+func (s InsertOnConflictStep) OnConflict(cols ...AnyField) InsertConflictTargetStep {
+	return wrapInsertConflictTarget(s.builder().onConflict(cols))
+}
+
+// OnConflictOnConstraint targets a named unique or exclusion constraint
+// (PostgreSQL only; SQLite records ErrConflictConstraintUnsupported).
+func (s InsertOnConflictStep) OnConflictOnConstraint(name string) InsertConflictActionStep {
+	return wrapInsertConflictAction(s.builder().onConflictOnConstraint(name))
+}
+
+// OnConflictDoNothing adds ON CONFLICT DO NOTHING.
+func (s InsertOnConflictStep) OnConflictDoNothing() InsertReturningStep {
+	return wrapInsertReturning(s.builder().onConflictDoNothing())
+}
+
+// OnDuplicateKeyUpdate adds ON CONFLICT DO UPDATE SET ... without explicit
+// target columns (valid on SQLite; PostgreSQL requires OnConflict columns).
+func (s InsertOnConflictStep) OnDuplicateKeyUpdate(assignments ...Assignment) InsertReturningStep {
+	return wrapInsertReturning(s.builder().onDuplicateKeyUpdate(assignments))
+}
+
+// Where adds a partial-index predicate to an ON CONFLICT (cols...) target.
+// Both PostgreSQL and SQLite require partial-index predicates to match the
+// index definition without opaque bind parameters for constant comparisons;
+// IS NULL / IS NOT NULL and RawCondition predicates match directly.
+func (s InsertConflictTargetStep) Where(c Condition) InsertConflictActionStep {
+	if s.b == nil {
+		return wrapInsertConflictAction(nilInsertBuilder())
+	}
+	return wrapInsertConflictAction(s.b.conflictTargetWhere(c))
+}
+
+// DoNothing completes an ON CONFLICT clause with DO NOTHING.
+func (s InsertConflictActionStep) DoNothing() InsertReturningStep {
+	if s.b == nil {
+		return wrapInsertReturning(nilInsertBuilder())
+	}
+	return wrapInsertReturning(s.b.doNothing())
+}
+
+// DoUpdateSet completes an ON CONFLICT clause with DO UPDATE SET.
+func (s InsertConflictActionStep) DoUpdateSet(assignments ...Assignment) InsertConflictUpdateStep {
+	if s.b == nil {
+		return wrapInsertConflictUpdate(nilInsertBuilder())
+	}
+	return wrapInsertConflictUpdate(s.b.doUpdateSet(assignments))
+}
+
+// Set appends another assignment to the DO UPDATE SET list.
+func (s InsertConflictUpdateStep) Set(a Assignment) InsertConflictUpdateStep {
+	return wrapInsertConflictUpdate(s.builder().conflictUpdateSet(a))
+}
+
+// Where adds a WHERE predicate to the DO UPDATE SET clause.
+func (s InsertConflictUpdateStep) Where(c Condition) InsertReturningStep {
+	return wrapInsertReturning(s.builder().conflictUpdateWhere(c))
+}
+
+// Set appends a column assignment in INSERT ... SET style.
+func (s InsertSetMoreStep) Set(a Assignment) InsertSetMoreStep {
+	return wrapInsertSetMore(s.builder().set(a))
+}
+
+// Values appends a row of values matching the declared INSERT column list.
+func (s InsertValuesStep) Values(values ...any) InsertValuesStep {
+	return wrapInsertValues(s.builder().values(values))
+}
+
+// Select supplies inserted rows from a subquery rather than literal values.
+func (s InsertValuesStep) Select(sub Subquery) InsertReturningStep {
+	return wrapInsertReturning(s.builder().selectSource(sub))
+}
+
+func (s InsertSetStep) builder() *insertBuilder {
+	if s.b == nil {
+		return nilInsertBuilder()
+	}
+	return s.b
+}
+
+// Columns declares the target column list for a VALUES or SELECT insert.
+func (s InsertSetStep) Columns(cols ...AnyField) InsertValuesStep {
+	return wrapInsertValues(s.builder().columns(cols))
+}
+
+// Set begins an INSERT using column assignments.
+func (s InsertSetStep) Set(a Assignment) InsertSetMoreStep {
+	return wrapInsertSetMore(s.builder().set(a))
+}
+
+// DefaultValues emits INSERT INTO table DEFAULT VALUES.
+func (s InsertSetStep) DefaultValues() InsertReturningStep {
+	return wrapInsertReturning(s.builder().defaultValues())
+}
+
+// insertBuilder implements the copy-on-write state for INSERT statements.
 type insertBuilder struct {
 	stmt    *insertStmt
 	dialect Dialect
@@ -262,10 +458,10 @@ func InsertInto(t Table) InsertSetStep {
 	} else {
 		stmt.tableName = t.TableName()
 	}
-	return &insertBuilder{
+	return wrapInsertSet(&insertBuilder{
 		stmt:    stmt,
 		dialect: Postgres(),
-	}
+	})
 }
 
 func (b *insertBuilder) clone() *insertBuilder {
@@ -277,7 +473,7 @@ func (b *insertBuilder) clone() *insertBuilder {
 
 func (b *insertBuilder) render(bld *builder) { b.stmt.render(bld) }
 
-func (b *insertBuilder) Columns(cols ...AnyField) InsertValuesStep {
+func (b *insertBuilder) columns(cols []AnyField) *insertBuilder {
 	cp := b.clone()
 	for _, c := range cols {
 		if isNilNode(c) {
@@ -289,8 +485,12 @@ func (b *insertBuilder) Columns(cols ...AnyField) InsertValuesStep {
 	return cp
 }
 
-func (b *insertBuilder) Values(values ...any) InsertValuesStep {
+func (b *insertBuilder) values(values []any) *insertBuilder {
 	cp := b.clone()
+	if cp.stmt.source != nil {
+		cp.stmt.err = ErrConflictingInsertSource
+		return cp
+	}
 	row := make([]node, len(values))
 	for i, v := range values {
 		row[i] = bindOf(v)
@@ -303,8 +503,12 @@ func (b *insertBuilder) Values(values ...any) InsertValuesStep {
 	return cp
 }
 
-func (b *insertBuilder) Select(sub Subquery) InsertReturningStep {
+func (b *insertBuilder) selectSource(sub Subquery) *insertBuilder {
 	cp := b.clone()
+	if cp.stmt.rows != nil {
+		cp.stmt.err = ErrConflictingInsertSource
+		return cp
+	}
 	if isNilNode(sub) {
 		cp.stmt.err = ErrNilOperand
 		return cp
@@ -313,7 +517,7 @@ func (b *insertBuilder) Select(sub Subquery) InsertReturningStep {
 	return cp
 }
 
-func (b *insertBuilder) Set(a Assignment) InsertSetMoreStep {
+func (b *insertBuilder) set(a Assignment) *insertBuilder {
 	cp := b.clone()
 	an, ok := a.(*assignmentNode)
 	if !ok || an == nil {
@@ -331,7 +535,7 @@ func (b *insertBuilder) Set(a Assignment) InsertSetMoreStep {
 	return cp
 }
 
-func (b *insertBuilder) DefaultValues() InsertFinalStep {
+func (b *insertBuilder) defaultValues() *insertBuilder {
 	cp := b.clone()
 	cp.stmt.defaultValues = true
 	return cp
@@ -348,7 +552,7 @@ func columnNames(cols []AnyField) ([]string, error) {
 	return names, nil
 }
 
-func (b *insertBuilder) OnConflict(cols ...AnyField) InsertConflictActionStep {
+func (b *insertBuilder) onConflict(cols []AnyField) *insertBuilder {
 	cp := b.clone()
 	names, err := columnNames(cols)
 	if err != nil {
@@ -359,19 +563,43 @@ func (b *insertBuilder) OnConflict(cols ...AnyField) InsertConflictActionStep {
 	return cp
 }
 
-func (b *insertBuilder) OnConflictDoNothing() InsertReturningStep {
+func (b *insertBuilder) onConflictOnConstraint(name string) *insertBuilder {
+	cp := b.clone()
+	if name == "" {
+		cp.stmt.upsert = &upsertClause{err: ErrNilOperand}
+		return cp
+	}
+	cp.stmt.upsert = &upsertClause{constraintName: name}
+	return cp
+}
+
+func (b *insertBuilder) conflictTargetWhere(c Condition) *insertBuilder {
+	cp := b.clone()
+	if cp.stmt.upsert == nil {
+		cp.stmt.upsert = &upsertClause{err: ErrNilOperand}
+		return cp
+	}
+	if isNilNode(c) {
+		cp.stmt.upsert.err = ErrNilOperand
+		return cp
+	}
+	cp.stmt.upsert.targetWhere = c
+	return cp
+}
+
+func (b *insertBuilder) onConflictDoNothing() *insertBuilder {
 	cp := b.clone()
 	cp.stmt.upsert = &upsertClause{doNothing: true}
 	return cp
 }
 
-func (b *insertBuilder) OnDuplicateKeyUpdate(assignments ...Assignment) InsertReturningStep {
+func (b *insertBuilder) onDuplicateKeyUpdate(assignments []Assignment) *insertBuilder {
 	cp := b.clone()
 	cp.stmt.upsert = &upsertClause{assignments: append([]Assignment(nil), assignments...)}
 	return cp
 }
 
-func (b *insertBuilder) DoNothing() InsertReturningStep {
+func (b *insertBuilder) doNothing() *insertBuilder {
 	cp := b.clone()
 	if cp.stmt.upsert != nil {
 		cp.stmt.upsert.doNothing = true
@@ -379,7 +607,7 @@ func (b *insertBuilder) DoNothing() InsertReturningStep {
 	return cp
 }
 
-func (b *insertBuilder) DoUpdateSet(assignments ...Assignment) InsertReturningStep {
+func (b *insertBuilder) doUpdateSet(assignments []Assignment) *insertBuilder {
 	cp := b.clone()
 	if cp.stmt.upsert != nil {
 		cp.stmt.upsert.assignments = append([]Assignment(nil), assignments...)
@@ -387,13 +615,41 @@ func (b *insertBuilder) DoUpdateSet(assignments ...Assignment) InsertReturningSt
 	return cp
 }
 
-func (b *insertBuilder) Returning(cols ...AnyField) InsertFinalStep {
+func (b *insertBuilder) conflictUpdateSet(a Assignment) *insertBuilder {
 	cp := b.clone()
-	cp.stmt.returning = newReturning(cols)
+	if cp.stmt.upsert == nil {
+		cp.stmt.upsert = &upsertClause{err: ErrInvalidAssignment}
+		return cp
+	}
+	if isNilNode(a) {
+		cp.stmt.upsert.err = ErrInvalidAssignment
+		return cp
+	}
+	cp.stmt.upsert.assignments = append(cp.stmt.upsert.assignments, a)
 	return cp
 }
 
-func (b *insertBuilder) Using(d Dialect) InsertFinalStep {
+func (b *insertBuilder) conflictUpdateWhere(c Condition) *insertBuilder {
+	cp := b.clone()
+	if cp.stmt.upsert == nil {
+		cp.stmt.upsert = &upsertClause{err: ErrNilOperand}
+		return cp
+	}
+	if isNilNode(c) {
+		cp.stmt.upsert.err = ErrNilOperand
+		return cp
+	}
+	cp.stmt.upsert.updateWhere = c
+	return cp
+}
+
+func (b *insertBuilder) attachReturning(cols []AnyField) (node, Dialect) {
+	cp := b.clone()
+	cp.stmt.returning = newReturning(cols)
+	return cp, cp.dialect
+}
+
+func (b *insertBuilder) using(d Dialect) *insertBuilder {
 	cp := b.clone()
 	cp.dialect = d
 	return cp
@@ -407,7 +663,7 @@ func (b *insertBuilder) SQLFor(d Dialect) (string, []any, error) {
 	return bld.result()
 }
 
-func (b *insertBuilder) Execute(ctx context.Context, db Querier) (sql.Result, error) {
+func (b *insertBuilder) execute(ctx context.Context, db Querier) (sql.Result, error) {
 	query, args, err := b.SQL()
 	if err != nil {
 		return nil, err

@@ -11,7 +11,7 @@ type columnNode struct {
 }
 
 func (c *columnNode) render(b *builder) {
-	if c.qualifier != "" {
+	if c.qualifier != "" && !b.unqualifiedCols {
 		b.writeIdentifier(c.qualifier, c.name)
 		return
 	}

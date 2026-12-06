@@ -64,6 +64,26 @@ func (r Record) GetByName(name string) any {
 	return nil
 }
 
+// Field returns the value of the column named by f converted to T, inferring T
+// from f. It returns ErrNilOperand when f is nil.
+func (r Record) Field[T any](f Field[T]) (T, error) {
+	if isNilNode(f) {
+		var zero T
+		return zero, ErrNilOperand
+	}
+	return Value[T](r, f.Name())
+}
+
+// Value returns the named column of the record converted to T.
+func (r Record) Value[T any](name string) (T, error) {
+	return Value[T](r, name)
+}
+
+// ValueAt returns the i-th column of the record (zero-based) converted to T.
+func (r Record) ValueAt[T any](i int) (T, error) {
+	return ValueAt[T](r, i)
+}
+
 // Value returns the named column of the record converted to T, mirroring
 // jOOQ's Record.get(String, Class). The name is matched case-insensitively. A
 // SQL NULL yields the zero value of T. It returns an error when no column

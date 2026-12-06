@@ -49,6 +49,18 @@ type Dialect interface {
 	// explicit conflict target columns (PostgreSQL yes, SQLite no).
 	requiresConflictTarget() bool
 
+	// supportsSetOpAll reports whether INTERSECT ALL and EXCEPT ALL are
+	// supported (PostgreSQL yes, SQLite no).
+	supportsSetOpAll() bool
+
+	// supportsConflictConstraint reports whether ON CONFLICT ON CONSTRAINT is
+	// supported (PostgreSQL yes, SQLite no).
+	supportsConflictConstraint() bool
+
+	// supportsDefaultExpr reports whether DEFAULT may appear as an assignment or
+	// VALUES expression (PostgreSQL yes, SQLite no).
+	supportsDefaultExpr() bool
+
 	// renderSetOpArm renders one branch of a set operation, wrapping it when
 	// wrap is true so branch-level ORDER BY / LIMIT / OFFSET stay valid SQL.
 	renderSetOpArm(b *builder, arm node, wrap bool)
@@ -98,12 +110,15 @@ func renderLimitOffset(b *builder, limit, offset *int64, forceLimit string) {
 
 type postgres struct{}
 
-func (postgres) Name() string                    { return "postgres" }
-func (postgres) quoteIdentifier(p string) string { return quoteWith(p, '"') }
-func (postgres) placeholder(n int) string        { return "$" + strconv.Itoa(n) }
-func (postgres) supportsReturning() bool         { return true }
-func (postgres) supportsDeleteUsing() bool       { return true }
-func (postgres) requiresConflictTarget() bool    { return true }
+func (postgres) Name() string                     { return "postgres" }
+func (postgres) quoteIdentifier(p string) string  { return quoteWith(p, '"') }
+func (postgres) placeholder(n int) string         { return "$" + strconv.Itoa(n) }
+func (postgres) supportsReturning() bool          { return true }
+func (postgres) supportsDeleteUsing() bool        { return true }
+func (postgres) requiresConflictTarget() bool     { return true }
+func (postgres) supportsSetOpAll() bool           { return true }
+func (postgres) supportsConflictConstraint() bool { return true }
+func (postgres) supportsDefaultExpr() bool        { return true }
 
 func (postgres) renderSetOpArm(b *builder, arm node, wrap bool) {
 	if !wrap {
@@ -149,12 +164,15 @@ func (d postgres) renderUpsert(b *builder, u *upsertClause) {
 
 type sqlite struct{}
 
-func (sqlite) Name() string                    { return "sqlite" }
-func (sqlite) quoteIdentifier(p string) string { return quoteWith(p, '"') }
-func (sqlite) placeholder(int) string          { return "?" }
-func (sqlite) supportsReturning() bool         { return true }
-func (sqlite) supportsDeleteUsing() bool       { return false }
-func (sqlite) requiresConflictTarget() bool    { return false }
+func (sqlite) Name() string                     { return "sqlite" }
+func (sqlite) quoteIdentifier(p string) string  { return quoteWith(p, '"') }
+func (sqlite) placeholder(int) string           { return "?" }
+func (sqlite) supportsReturning() bool          { return true }
+func (sqlite) supportsDeleteUsing() bool        { return false }
+func (sqlite) requiresConflictTarget() bool     { return false }
+func (sqlite) supportsSetOpAll() bool           { return false }
+func (sqlite) supportsConflictConstraint() bool { return false }
+func (sqlite) supportsDefaultExpr() bool        { return false }
 
 func (sqlite) renderSetOpArm(b *builder, arm node, wrap bool) {
 	if !wrap {
@@ -190,17 +208,30 @@ func (d sqlite) renderUpsert(b *builder, u *upsertClause) {
 	renderOnConflict(b, d, u)
 }
 
-// renderOnConflict writes the PostgreSQL/SQLite "ON CONFLICT ... DO ..." tail.
 func renderOnConflict(b *builder, d Dialect, u *upsertClause) {
-	if !u.doNothing {
-		if len(u.conflictCols) == 0 && d.requiresConflictTarget() {
-			b.setError(ErrMissingConflictTarget)
-			return
+	if u.err != nil {
+		b.setError(u.err)
+		return
+	}
+	if !renderConflictTarget(b, d, u) {
+		return
+	}
+	if u.doNothing {
+		b.writeString(" DO NOTHING")
+		return
+	}
+	renderConflictUpdate(b, d, u)
+}
+
+func renderConflictTarget(b *builder, d Dialect, u *upsertClause) bool {
+	if u.constraintName != "" {
+		if !d.supportsConflictConstraint() {
+			b.setError(ErrConflictConstraintUnsupported)
+			return false
 		}
-		if len(u.assignments) == 0 {
-			b.setError(ErrInvalidAssignment)
-			return
-		}
+		b.writeString(" ON CONFLICT ON CONSTRAINT ")
+		b.writeIdentifier(u.constraintName)
+		return true
 	}
 	b.writeString(" ON CONFLICT")
 	if len(u.conflictCols) > 0 {
@@ -213,8 +244,24 @@ func renderOnConflict(b *builder, d Dialect, u *upsertClause) {
 		}
 		b.writeString(")")
 	}
-	if u.doNothing {
-		b.writeString(" DO NOTHING")
+	if u.targetWhere != nil {
+		if len(u.conflictCols) == 0 {
+			b.setError(ErrMissingConflictTarget)
+			return false
+		}
+		b.writeString(" WHERE ")
+		u.targetWhere.render(b)
+	}
+	return true
+}
+
+func renderConflictUpdate(b *builder, d Dialect, u *upsertClause) {
+	if len(u.conflictCols) == 0 && u.constraintName == "" && d.requiresConflictTarget() {
+		b.setError(ErrMissingConflictTarget)
+		return
+	}
+	if len(u.assignments) == 0 {
+		b.setError(ErrInvalidAssignment)
 		return
 	}
 	b.writeString(" DO UPDATE SET ")
@@ -227,5 +274,9 @@ func renderOnConflict(b *builder, d Dialect, u *upsertClause) {
 			b.writeString(", ")
 		}
 		a.render(b)
+	}
+	if u.updateWhere != nil {
+		b.writeString(" WHERE ")
+		u.updateWhere.render(b)
 	}
 }

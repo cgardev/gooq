@@ -20,7 +20,7 @@ import (
 func TestReturningIntoRendersStatementSQL(t *testing.T) {
 	tests := []struct {
 		name string
-		stmt statement
+		stmt Statement
 		sql  string
 		args []any
 	}{
@@ -70,7 +70,9 @@ func TestReturningIntoRendersStatementSQL(t *testing.T) {
 // through the gooqfake driver without rendering real SQL.
 type fakeStatement struct{}
 
-func (fakeStatement) SQL() (string, []any, error) { return "SELECT mapped", nil, nil }
+func (fakeStatement) render(b *builder)                     { b.writeString("SELECT mapped") }
+func (fakeStatement) SQL() (string, []any, error)           { return "SELECT mapped", nil, nil }
+func (fakeStatement) SQLFor(Dialect) (string, []any, error) { return "SELECT mapped", nil, nil }
 
 // scannableID is a custom sql.Scanner used to prove that fields implementing the
 // standard library Scanner interface are honored by the mapper.

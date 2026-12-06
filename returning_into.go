@@ -10,7 +10,7 @@ import "context"
 // builders already render a RETURNING projection when Returning was called and
 // already expose a SQL method, so the statement is run through QueryContext and
 // its rows are mapped with the same plan FetchInto uses.
-func ReturningInto[S any](ctx context.Context, db Querier, step statement) ([]S, error) {
+func ReturningInto[S any](ctx context.Context, db Querier, step Statement) ([]S, error) {
 	return FetchInto[S](ctx, db, step)
 }
 
@@ -18,6 +18,6 @@ func ReturningInto[S any](ctx context.Context, db Querier, step statement) ([]S,
 // row. It returns the zero value of S and a nil error when no row is returned,
 // the single row when exactly one is returned, or ErrTooManyRows when more than
 // one row is returned.
-func ReturningOneInto[S any](ctx context.Context, db Querier, step statement) (S, error) {
+func ReturningOneInto[S any](ctx context.Context, db Querier, step Statement) (S, error) {
 	return FetchOneInto[S](ctx, db, step)
 }

@@ -3,134 +3,323 @@ package gooq
 import (
 	"context"
 	"database/sql"
+	"iter"
 )
 
-// The SELECT step interfaces encode the legal clause order in the type system.
-// Each method returns the interface describing the clauses that may legally
-// follow, and optional clauses are skipped by embedding a later step interface.
-// A caller therefore cannot, for example, place WHERE after GROUP BY, but may
-// omit WHERE entirely.
-
-// SelectFromStep is the state immediately after the projection is chosen.
-// Distinct may be applied here, before the FROM clause, and returns the same
-// step so the projection can still be followed by From. It embeds Subquery so a
-// SELECT may be used as a sub-expression (EXISTS, IN, or scalar) at any point in
-// its construction.
-type SelectFromStep[R any] interface {
-	SelectWhereStep[R]
-	From(t Table) SelectJoinStep[R]
-	// Distinct marks the query as SELECT DISTINCT. It is idempotent and may be
-	// called before From.
-	Distinct() SelectFromStep[R]
+// Statement is any SQL statement that renders SQL and bind arguments. Every
+// SELECT, INSERT, UPDATE, and DELETE step satisfies Statement.
+type Statement interface {
+	node
+	SQL() (string, []any, error)
+	SQLFor(d Dialect) (string, []any, error)
 }
 
-// SelectJoinStep allows joining further tables or, by embedding
-// SelectWhereStep, skipping straight to WHERE and beyond.
-type SelectJoinStep[R any] interface {
-	SelectWhereStep[R]
-	Join(t Table) SelectOnStep[R]
-	InnerJoin(t Table) SelectOnStep[R]
-	LeftJoin(t Table) SelectOnStep[R]
-	RightJoin(t Table) SelectOnStep[R]
+// SelectQuery is any SELECT step producing rows of type R. Every Select*Step[R]
+// satisfies SelectQuery[R], so set operations and helpers accept queries at any
+// stage of construction.
+type SelectQuery[R any] interface {
+	Statement
+	Subquery
+	Fetch(ctx context.Context, db Querier) ([]R, error)
+	FetchOne(ctx context.Context, db Querier) (R, error)
+	FetchSingle(ctx context.Context, db Querier) (R, error)
+	FetchOptional(ctx context.Context, db Querier) (R, bool, error)
+	FetchAny(ctx context.Context, db Querier) (R, bool, error)
+	FetchSeq(ctx context.Context, db Querier) iter.Seq2[R, error]
+	FetchExists(ctx context.Context, db Querier) (bool, error)
+	FetchCount(ctx context.Context, db Querier) (int64, error)
+	selectCore() *selectBuilder[R]
 }
 
-// SelectOnStep requires the join condition before any further clause.
-type SelectOnStep[R any] interface {
-	On(c Condition) SelectJoinStep[R]
+// The SELECT step structs encode legal SQL clause ordering in the type system
+// while remaining concrete types so Go 1.27 generic methods on SelectFinalStep
+// promote cleanly across every step in the chain.
+
+// SelectFinalStep is the terminal state: render the SQL, combine with a set
+// operation, or execute the query.
+type SelectFinalStep[R any] struct {
+	b *selectBuilder[R]
 }
 
-// SelectWhereStep allows a WHERE clause or, by embedding SelectGroupByStep,
-// skipping it.
-type SelectWhereStep[R any] interface {
-	SelectGroupByStep[R]
-	Where(c Condition) SelectConditionStep[R]
+// SelectLockStep allows a row-locking clause (FOR UPDATE / FOR SHARE,
+// optionally SKIP LOCKED) after ORDER BY, LIMIT, and OFFSET, or terminal
+// execution.
+type SelectLockStep[R any] struct {
+	SelectFinalStep[R]
 }
 
-// SelectConditionStep allows extending the WHERE predicate with AND/OR.
-type SelectConditionStep[R any] interface {
-	SelectGroupByStep[R]
-	And(c Condition) SelectConditionStep[R]
-	Or(c Condition) SelectConditionStep[R]
+// SelectSetOpLimitStep allows LIMIT and OFFSET on a compound set operation
+// without exposing row locking, which PostgreSQL forbids on UNION/INTERSECT/EXCEPT.
+type SelectSetOpLimitStep[R any] struct {
+	SelectFinalStep[R]
 }
 
-// SelectGroupByStep allows a GROUP BY clause or skipping to ORDER BY and limit.
-type SelectGroupByStep[R any] interface {
-	SelectOrderByStep[R]
-	GroupBy(fields ...AnyField) SelectHavingStep[R]
-}
-
-// SelectHavingStep allows a HAVING clause after GROUP BY.
-type SelectHavingStep[R any] interface {
-	SelectOrderByStep[R]
-	Having(c Condition) SelectOrderByStep[R]
-}
-
-// SelectOrderByStep allows an ORDER BY clause or skipping to limit.
-type SelectOrderByStep[R any] interface {
-	SelectLimitStep[R]
-	OrderBy(orders ...OrderField) SelectLimitStep[R]
+// SelectSetOpOrderByStep allows ORDER BY, LIMIT, and OFFSET on a compound set
+// operation.
+type SelectSetOpOrderByStep[R any] struct {
+	SelectSetOpLimitStep[R]
 }
 
 // SelectLimitStep allows a LIMIT and/or OFFSET clause, a row-locking clause, or
-// terminal execution. Both Limit and Offset return SelectLimitStep so they may
-// be chained in either order or used independently (a bare OFFSET is legal).
-type SelectLimitStep[R any] interface {
+// terminal execution.
+type SelectLimitStep[R any] struct {
 	SelectLockStep[R]
-	Limit(n int64) SelectLimitStep[R]
-	Offset(n int64) SelectLimitStep[R]
 }
 
-// SelectLockStep allows a row-locking clause (FOR UPDATE / FOR SHARE, optionally
-// SKIP LOCKED) after ORDER BY, LIMIT, and OFFSET, or terminal execution. The
-// locking clause is rendered for PostgreSQL and silently omitted for SQLite,
-// which has no such clause.
-type SelectLockStep[R any] interface {
-	SelectFinalStep[R]
-	// ForUpdate adds a FOR UPDATE locking clause to the query.
-	ForUpdate() SelectLockStep[R]
-	// ForShare adds a FOR SHARE locking clause to the query.
-	ForShare() SelectLockStep[R]
-	// SkipLocked appends SKIP LOCKED to the locking clause, so locked rows are
-	// skipped rather than waited on. It is meaningful only after ForUpdate or
-	// ForShare.
-	SkipLocked() SelectLockStep[R]
+// SelectOrderByStep allows an ORDER BY clause or skipping to limit.
+type SelectOrderByStep[R any] struct {
+	SelectLimitStep[R]
 }
 
-// SelectFinalStep is the terminal state: render the SQL or execute the query.
-// It embeds Subquery so a fully built SELECT can also serve as a sub-expression.
-type SelectFinalStep[R any] interface {
-	Subquery
-	// Fetch executes the query and returns every row mapped to R.
-	Fetch(ctx context.Context, db Querier) ([]R, error)
-	// FetchOne returns the single row, the zero value when no row matches, or
-	// ErrTooManyRows when more than one row matches.
-	FetchOne(ctx context.Context, db Querier) (R, error)
-	// FetchSingle returns the single row, sql.ErrNoRows when none matches, or
-	// ErrTooManyRows when more than one matches.
-	FetchSingle(ctx context.Context, db Querier) (R, error)
-	// FetchOptional returns the single row and true, the zero value and false
-	// when no row matches, or ErrTooManyRows when more than one row matches.
-	FetchOptional(ctx context.Context, db Querier) (R, bool, error)
-	// SQL renders the query using the dialect bound to the query (PostgreSQL by
-	// default, or whatever was selected via Using).
-	SQL() (string, []any, error)
-	// SQLFor renders the query using an explicit dialect.
-	SQLFor(d Dialect) (string, []any, error)
-	// Using selects the dialect used by SQL, Fetch, FetchOne, and FetchSingle.
-	Using(d Dialect) SelectFinalStep[R]
+// SelectHavingStep allows a HAVING clause after GROUP BY.
+type SelectHavingStep[R any] struct {
+	SelectOrderByStep[R]
+}
 
-	// Union combines this query with another over the same row type, removing
-	// duplicate rows.
-	Union(other SelectFinalStep[R]) SelectFinalStep[R]
-	// UnionAll combines this query with another over the same row type, keeping
-	// duplicate rows.
-	UnionAll(other SelectFinalStep[R]) SelectFinalStep[R]
-	// Intersect returns the rows common to this query and another over the same
-	// row type.
-	Intersect(other SelectFinalStep[R]) SelectFinalStep[R]
-	// Except returns the rows of this query that do not appear in another over
-	// the same row type.
-	Except(other SelectFinalStep[R]) SelectFinalStep[R]
+// SelectGroupByStep allows a GROUP BY clause or skipping to ORDER BY and limit.
+type SelectGroupByStep[R any] struct {
+	SelectOrderByStep[R]
+}
+
+// SelectConditionStep allows extending the WHERE predicate with AND/OR.
+type SelectConditionStep[R any] struct {
+	SelectGroupByStep[R]
+}
+
+// SelectWhereStep allows a WHERE clause or skipping straight to GROUP BY and
+// beyond.
+type SelectWhereStep[R any] struct {
+	SelectGroupByStep[R]
+}
+
+// SelectJoinStep allows joining further tables or skipping straight to WHERE.
+type SelectJoinStep[R any] struct {
+	SelectWhereStep[R]
+}
+
+// SelectOnStep requires a join condition before any further clause.
+type SelectOnStep[R any] struct {
+	b *selectBuilder[R]
+}
+
+// SelectFromStep is the state immediately after the projection is chosen.
+type SelectFromStep[R any] struct {
+	SelectWhereStep[R]
+}
+
+func wrapFinal[R any](b *selectBuilder[R]) SelectFinalStep[R] { return SelectFinalStep[R]{b: b} }
+func wrapSetOpLimit[R any](b *selectBuilder[R]) SelectSetOpLimitStep[R] {
+	return SelectSetOpLimitStep[R]{SelectFinalStep: wrapFinal(b)}
+}
+func wrapSetOpOrderBy[R any](b *selectBuilder[R]) SelectSetOpOrderByStep[R] {
+	return SelectSetOpOrderByStep[R]{SelectSetOpLimitStep: wrapSetOpLimit(b)}
+}
+func wrapLock[R any](b *selectBuilder[R]) SelectLockStep[R] {
+	return SelectLockStep[R]{SelectFinalStep: wrapFinal(b)}
+}
+func wrapLimit[R any](b *selectBuilder[R]) SelectLimitStep[R] {
+	return SelectLimitStep[R]{SelectLockStep: wrapLock(b)}
+}
+func wrapOrderBy[R any](b *selectBuilder[R]) SelectOrderByStep[R] {
+	return SelectOrderByStep[R]{SelectLimitStep: wrapLimit(b)}
+}
+func wrapHaving[R any](b *selectBuilder[R]) SelectHavingStep[R] {
+	return SelectHavingStep[R]{SelectOrderByStep: wrapOrderBy(b)}
+}
+func wrapGroupBy[R any](b *selectBuilder[R]) SelectGroupByStep[R] {
+	return SelectGroupByStep[R]{SelectOrderByStep: wrapOrderBy(b)}
+}
+func wrapCondition[R any](b *selectBuilder[R]) SelectConditionStep[R] {
+	return SelectConditionStep[R]{SelectGroupByStep: wrapGroupBy(b)}
+}
+func wrapWhere[R any](b *selectBuilder[R]) SelectWhereStep[R] {
+	return SelectWhereStep[R]{SelectGroupByStep: wrapGroupBy(b)}
+}
+func wrapJoin[R any](b *selectBuilder[R]) SelectJoinStep[R] {
+	return SelectJoinStep[R]{SelectWhereStep: wrapWhere(b)}
+}
+func wrapOn[R any](b *selectBuilder[R]) SelectOnStep[R] { return SelectOnStep[R]{b: b} }
+func wrapFrom[R any](b *selectBuilder[R]) SelectFromStep[R] {
+	return SelectFromStep[R]{SelectWhereStep: wrapWhere(b)}
+}
+
+func nilSelectBuilder[R any]() *selectBuilder[R] {
+	return &selectBuilder[R]{
+		stmt:    &selectStmt{err: ErrNilOperand},
+		dialect: Postgres(),
+	}
+}
+
+func (s SelectFinalStep[R]) builder() *selectBuilder[R] {
+	if s.b == nil {
+		return nilSelectBuilder[R]()
+	}
+	return s.b
+}
+
+func (s SelectFinalStep[R]) selectCore() *selectBuilder[R] { return s.b }
+func (s SelectFinalStep[R]) render(b *builder)             { s.builder().render(b) }
+func (s SelectFinalStep[R]) renderSubquery(b *builder)     { s.builder().renderSubquery(b) }
+func (s SelectFinalStep[R]) SQL() (string, []any, error)   { return s.builder().SQL() }
+func (s SelectFinalStep[R]) SQLFor(d Dialect) (string, []any, error) {
+	return s.builder().SQLFor(d)
+}
+
+// Using selects the dialect used by SQL and fetch methods.
+func (s SelectFinalStep[R]) Using(d Dialect) SelectFinalStep[R] {
+	return wrapFinal(s.builder().using(d))
+}
+
+// Fetch executes the query and returns every row mapped to R.
+func (s SelectFinalStep[R]) Fetch(ctx context.Context, db Querier) ([]R, error) {
+	return s.builder().fetch(ctx, db)
+}
+
+// FetchOne returns the single row, the zero value when no row matches, or
+// ErrTooManyRows when more than one row matches.
+func (s SelectFinalStep[R]) FetchOne(ctx context.Context, db Querier) (R, error) {
+	return s.builder().fetchOne(ctx, db)
+}
+
+// FetchSingle returns the single row, sql.ErrNoRows when none matches, or
+// ErrTooManyRows when more than one row matches.
+func (s SelectFinalStep[R]) FetchSingle(ctx context.Context, db Querier) (R, error) {
+	return s.builder().fetchSingle(ctx, db)
+}
+
+// FetchOptional returns the single row and true, the zero value and false when
+// no row matches, or ErrTooManyRows when more than one row matches.
+func (s SelectFinalStep[R]) FetchOptional(ctx context.Context, db Querier) (R, bool, error) {
+	return s.builder().fetchOptional(ctx, db)
+}
+
+// Union combines this query with another over the same row type, removing
+// duplicate rows.
+func (s SelectFinalStep[R]) Union(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("UNION", other))
+}
+
+// UnionAll combines this query with another over the same row type, keeping
+// duplicate rows.
+func (s SelectFinalStep[R]) UnionAll(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("UNION ALL", other))
+}
+
+// Intersect returns the distinct rows common to this query and another.
+func (s SelectFinalStep[R]) Intersect(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("INTERSECT", other))
+}
+
+// IntersectAll returns the rows common to this query and another, preserving
+// duplicate multiplicity. Supported on PostgreSQL; SQLite records
+// ErrSetOpUnsupported.
+func (s SelectFinalStep[R]) IntersectAll(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("INTERSECT ALL", other))
+}
+
+// Except returns the distinct rows of this query not present in another.
+func (s SelectFinalStep[R]) Except(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("EXCEPT", other))
+}
+
+// ExceptAll returns the rows of this query not present in another, preserving
+// duplicate multiplicity. Supported on PostgreSQL; SQLite records
+// ErrSetOpUnsupported.
+func (s SelectFinalStep[R]) ExceptAll(other SelectQuery[R]) SelectSetOpOrderByStep[R] {
+	return wrapSetOpOrderBy(s.builder().combineSetOp("EXCEPT ALL", other))
+}
+
+// OrderBy adds one or more ORDER BY terms to a compound set operation.
+func (s SelectSetOpOrderByStep[R]) OrderBy(orders ...OrderField) SelectSetOpLimitStep[R] {
+	return wrapSetOpLimit(s.builder().orderBy(orders))
+}
+
+// Limit sets the LIMIT clause on a compound set operation.
+func (s SelectSetOpLimitStep[R]) Limit(n int64) SelectSetOpLimitStep[R] {
+	return wrapSetOpLimit(s.builder().limit(n))
+}
+
+// Offset sets the OFFSET clause on a compound set operation.
+func (s SelectSetOpLimitStep[R]) Offset(n int64) SelectSetOpLimitStep[R] {
+	return wrapSetOpLimit(s.builder().offset(n))
+}
+
+// Distinct marks the query as SELECT DISTINCT.
+func (s SelectFromStep[R]) Distinct() SelectFromStep[R] {
+	return wrapFrom(s.builder().distinct())
+}
+
+// From sets the primary table of the SELECT query.
+func (s SelectFromStep[R]) From(t Table) SelectJoinStep[R] {
+	return wrapJoin(s.builder().from(t))
+}
+
+// Join adds an unqualified JOIN clause.
+func (s SelectJoinStep[R]) Join(t Table) SelectOnStep[R] {
+	return wrapOn(s.builder().addJoin("JOIN", t))
+}
+
+// InnerJoin adds an INNER JOIN clause.
+func (s SelectJoinStep[R]) InnerJoin(t Table) SelectOnStep[R] {
+	return wrapOn(s.builder().addJoin("INNER JOIN", t))
+}
+
+// LeftJoin adds a LEFT JOIN clause.
+func (s SelectJoinStep[R]) LeftJoin(t Table) SelectOnStep[R] {
+	return wrapOn(s.builder().addJoin("LEFT JOIN", t))
+}
+
+// RightJoin adds a RIGHT JOIN clause.
+func (s SelectJoinStep[R]) RightJoin(t Table) SelectOnStep[R] {
+	return wrapOn(s.builder().addJoin("RIGHT JOIN", t))
+}
+
+// On supplies the join condition for the pending JOIN.
+func (s SelectOnStep[R]) On(c Condition) SelectJoinStep[R] {
+	if s.b == nil {
+		return wrapJoin(nilSelectBuilder[R]())
+	}
+	return wrapJoin(s.b.on(c))
+}
+
+// Where sets the WHERE predicate of the SELECT query.
+func (s SelectWhereStep[R]) Where(c Condition) SelectConditionStep[R] {
+	return wrapCondition(s.builder().where(c))
+}
+
+// And extends the WHERE predicate with a logical AND.
+func (s SelectConditionStep[R]) And(c Condition) SelectConditionStep[R] {
+	return wrapCondition(s.builder().whereBool("AND", c))
+}
+
+// Or extends the WHERE predicate with a logical OR.
+func (s SelectConditionStep[R]) Or(c Condition) SelectConditionStep[R] {
+	return wrapCondition(s.builder().whereBool("OR", c))
+}
+
+// GroupBy adds one or more GROUP BY expressions.
+func (s SelectGroupByStep[R]) GroupBy(fields ...AnyField) SelectHavingStep[R] {
+	return wrapHaving(s.builder().groupBy(fields))
+}
+
+// Having sets the HAVING predicate after GROUP BY.
+func (s SelectHavingStep[R]) Having(c Condition) SelectOrderByStep[R] {
+	return wrapOrderBy(s.builder().having(c))
+}
+
+// OrderBy adds one or more ORDER BY terms.
+func (s SelectOrderByStep[R]) OrderBy(orders ...OrderField) SelectLimitStep[R] {
+	return wrapLimit(s.builder().orderBy(orders))
+}
+
+// Limit sets the LIMIT clause.
+func (s SelectLimitStep[R]) Limit(n int64) SelectLimitStep[R] {
+	return wrapLimit(s.builder().limit(n))
+}
+
+// Offset sets the OFFSET clause.
+func (s SelectLimitStep[R]) Offset(n int64) SelectLimitStep[R] {
+	return wrapLimit(s.builder().offset(n))
 }
 
 // selectStmt is the SELECT abstract syntax tree node.
@@ -145,10 +334,6 @@ type selectStmt struct {
 	orderBy    []node
 	limit      *int64
 	offset     *int64
-	// lockMode holds the row-locking strength ("FOR UPDATE" or "FOR SHARE"), or
-	// the empty string when no locking clause is requested. skipLocked appends
-	// SKIP LOCKED. Both are rendered through the dialect, which omits them for
-	// SQLite.
 	lockMode   string
 	skipLocked bool
 	err        error
@@ -170,6 +355,15 @@ func (s *selectStmt) clone() *selectStmt {
 		}
 	}
 	return &cp
+}
+
+func renderQueryTail(b *builder, orderBy []node, limit, offset *int64, lockMode string, skipLocked bool) {
+	if len(orderBy) > 0 {
+		b.writeString(" ORDER BY ")
+		renderList(b, orderBy)
+	}
+	b.dialect.renderLimit(b, limit, offset)
+	b.dialect.renderLock(b, lockMode, skipLocked)
 }
 
 func (s *selectStmt) render(b *builder) {
@@ -204,17 +398,12 @@ func (s *selectStmt) render(b *builder) {
 		b.writeString(" HAVING ")
 		s.having.render(b)
 	}
-	if len(s.orderBy) > 0 {
-		b.writeString(" ORDER BY ")
-		renderList(b, s.orderBy)
-	}
-	b.dialect.renderLimit(b, s.limit, s.offset)
-	b.dialect.renderLock(b, s.lockMode, s.skipLocked)
+	renderQueryTail(b, s.orderBy, s.limit, s.offset, s.lockMode, s.skipLocked)
 }
 
 // joinClause is a single JOIN node.
 type joinClause struct {
-	kind string // "JOIN", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN"
+	kind string
 	tbl  node
 	on   node
 }
@@ -246,13 +435,13 @@ type selectBuilder[R any] struct {
 	hasPending bool
 }
 
-func newSelect[R any](projection []node, scan func(*sql.Rows) (R, error)) *selectBuilder[R] {
+func newSelect[R any](projection []node, scan func(*sql.Rows) (R, error)) SelectFromStep[R] {
 	stmt := &selectStmt{projection: append([]node(nil), projection...)}
-	return &selectBuilder[R]{
+	return wrapFrom(&selectBuilder[R]{
 		stmt:    stmt,
 		scan:    scan,
 		dialect: Postgres(),
-	}
+	})
 }
 
 func (s *selectBuilder[R]) clone() *selectBuilder[R] {
@@ -265,8 +454,6 @@ func (s *selectBuilder[R]) clone() *selectBuilder[R] {
 	}
 }
 
-// queryNode returns the node this builder renders: the set-operation node when
-// present, otherwise the plain SELECT statement.
 func (s *selectBuilder[R]) queryNode() node {
 	if s.setOp != nil {
 		return s.setOp
@@ -276,13 +463,13 @@ func (s *selectBuilder[R]) queryNode() node {
 
 func (s *selectBuilder[R]) render(b *builder) { s.queryNode().render(b) }
 
-func (s *selectBuilder[R]) Distinct() SelectFromStep[R] {
+func (s *selectBuilder[R]) distinct() *selectBuilder[R] {
 	cp := s.clone()
 	cp.stmt.distinct = true
 	return cp
 }
 
-func (s *selectBuilder[R]) From(t Table) SelectJoinStep[R] {
+func (s *selectBuilder[R]) from(t Table) *selectBuilder[R] {
 	cp := s.clone()
 	if isNilTable(t) {
 		cp.stmt.err = ErrNilTable
@@ -292,7 +479,7 @@ func (s *selectBuilder[R]) From(t Table) SelectJoinStep[R] {
 	return cp
 }
 
-func (s *selectBuilder[R]) addJoin(kind string, t Table) SelectOnStep[R] {
+func (s *selectBuilder[R]) addJoin(kind string, t Table) *selectBuilder[R] {
 	cp := s.clone()
 	if isNilTable(t) {
 		cp.stmt.err = ErrNilTable
@@ -303,12 +490,7 @@ func (s *selectBuilder[R]) addJoin(kind string, t Table) SelectOnStep[R] {
 	return cp
 }
 
-func (s *selectBuilder[R]) Join(t Table) SelectOnStep[R]      { return s.addJoin("JOIN", t) }
-func (s *selectBuilder[R]) InnerJoin(t Table) SelectOnStep[R] { return s.addJoin("INNER JOIN", t) }
-func (s *selectBuilder[R]) LeftJoin(t Table) SelectOnStep[R]  { return s.addJoin("LEFT JOIN", t) }
-func (s *selectBuilder[R]) RightJoin(t Table) SelectOnStep[R] { return s.addJoin("RIGHT JOIN", t) }
-
-func (s *selectBuilder[R]) On(c Condition) SelectJoinStep[R] {
+func (s *selectBuilder[R]) on(c Condition) *selectBuilder[R] {
 	cp := s.clone()
 	if isNilNode(c) {
 		cp.stmt.err = ErrNilOperand
@@ -321,7 +503,7 @@ func (s *selectBuilder[R]) On(c Condition) SelectJoinStep[R] {
 	return cp
 }
 
-func (s *selectBuilder[R]) Where(c Condition) SelectConditionStep[R] {
+func (s *selectBuilder[R]) where(c Condition) *selectBuilder[R] {
 	cp := s.clone()
 	if isNilNode(c) {
 		cp.stmt.err = ErrNilOperand
@@ -331,24 +513,25 @@ func (s *selectBuilder[R]) Where(c Condition) SelectConditionStep[R] {
 	return cp
 }
 
-func (s *selectBuilder[R]) whereBool(op string, c Condition) SelectConditionStep[R] {
+func (s *selectBuilder[R]) whereBool(op string, c Condition) *selectBuilder[R] {
 	cp := s.clone()
 	cp.stmt.where = combineBool(cp.stmt.where, op, c)
 	return cp
 }
 
-func (s *selectBuilder[R]) And(c Condition) SelectConditionStep[R] { return s.whereBool("AND", c) }
-func (s *selectBuilder[R]) Or(c Condition) SelectConditionStep[R]  { return s.whereBool("OR", c) }
-
-func (s *selectBuilder[R]) GroupBy(fields ...AnyField) SelectHavingStep[R] {
+func (s *selectBuilder[R]) groupBy(fields []AnyField) *selectBuilder[R] {
 	cp := s.clone()
 	for _, f := range fields {
+		if isNilNode(f) {
+			cp.stmt.err = ErrNilOperand
+			return cp
+		}
 		cp.stmt.groupBy = append(cp.stmt.groupBy, f)
 	}
 	return cp
 }
 
-func (s *selectBuilder[R]) Having(c Condition) SelectOrderByStep[R] {
+func (s *selectBuilder[R]) having(c Condition) *selectBuilder[R] {
 	cp := s.clone()
 	if isNilNode(c) {
 		cp.stmt.err = ErrNilOperand
@@ -358,29 +541,59 @@ func (s *selectBuilder[R]) Having(c Condition) SelectOrderByStep[R] {
 	return cp
 }
 
-func (s *selectBuilder[R]) OrderBy(orders ...OrderField) SelectLimitStep[R] {
+func (s *selectBuilder[R]) orderBy(orders []OrderField) *selectBuilder[R] {
 	cp := s.clone()
+	nodes := make([]node, 0, len(orders))
 	for _, o := range orders {
-		cp.stmt.orderBy = append(cp.stmt.orderBy, o)
+		if isNilNode(o) {
+			cp.recordErr(ErrNilOperand)
+			return cp
+		}
+		nodes = append(nodes, o)
 	}
+	if cp.setOp != nil {
+		cp.setOp.orderBy = append(cp.setOp.orderBy, nodes...)
+		return cp
+	}
+	cp.stmt.orderBy = append(cp.stmt.orderBy, nodes...)
 	return cp
 }
 
-func (s *selectBuilder[R]) Limit(n int64) SelectLimitStep[R] {
+func (s *selectBuilder[R]) limit(n int64) *selectBuilder[R] {
 	cp := s.clone()
 	v := n
+	if cp.setOp != nil {
+		cp.setOp.limit = &v
+		return cp
+	}
 	cp.stmt.limit = &v
 	return cp
 }
 
-func (s *selectBuilder[R]) Offset(n int64) SelectLimitStep[R] {
+func (s *selectBuilder[R]) offset(n int64) *selectBuilder[R] {
 	cp := s.clone()
 	v := n
+	if cp.setOp != nil {
+		cp.setOp.offset = &v
+		return cp
+	}
 	cp.stmt.offset = &v
 	return cp
 }
 
-func (s *selectBuilder[R]) Using(d Dialect) SelectFinalStep[R] {
+func (s *selectBuilder[R]) recordErr(err error) {
+	if s.setOp != nil {
+		if s.setOp.err == nil {
+			s.setOp.err = err
+		}
+		return
+	}
+	if s.stmt.err == nil {
+		s.stmt.err = err
+	}
+}
+
+func (s *selectBuilder[R]) using(d Dialect) *selectBuilder[R] {
 	cp := s.clone()
 	cp.dialect = d
 	return cp
@@ -396,65 +609,20 @@ func (s *selectBuilder[R]) SQLFor(d Dialect) (string, []any, error) {
 	return b.result()
 }
 
-func (s *selectBuilder[R]) Fetch(ctx context.Context, db Querier) ([]R, error) {
-	query, args, err := s.SQL()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []R
-	for rows.Next() {
-		r, err := s.scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+func (s *selectBuilder[R]) fetch(ctx context.Context, db Querier) ([]R, error) {
+	return fetchRows(ctx, db, s, s.scan)
 }
 
-// fetchAtMostOne executes the query and stops after the second row so
-// single-row fetches fail fast with ErrTooManyRows without buffering the entire
-// result set.
 func (s *selectBuilder[R]) fetchAtMostOne(ctx context.Context, db Querier) (R, bool, error) {
-	var zero R
-	query, args, err := s.SQL()
-	if err != nil {
-		return zero, false, err
-	}
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return zero, false, err
-	}
-	defer rows.Close()
-
-	if !rows.Next() {
-		return zero, false, rows.Err()
-	}
-	first, err := s.scan(rows)
-	if err != nil {
-		return zero, false, err
-	}
-	if rows.Next() {
-		return zero, false, ErrTooManyRows
-	}
-	if err := rows.Err(); err != nil {
-		return zero, false, err
-	}
-	return first, true, nil
+	return fetchAtMostOneRows(ctx, db, s, s.scan)
 }
 
-func (s *selectBuilder[R]) FetchOne(ctx context.Context, db Querier) (R, error) {
+func (s *selectBuilder[R]) fetchOne(ctx context.Context, db Querier) (R, error) {
 	row, _, err := s.fetchAtMostOne(ctx, db)
 	return row, err
 }
 
-func (s *selectBuilder[R]) FetchSingle(ctx context.Context, db Querier) (R, error) {
+func (s *selectBuilder[R]) fetchSingle(ctx context.Context, db Querier) (R, error) {
 	row, ok, err := s.fetchAtMostOne(ctx, db)
 	if err != nil {
 		return row, err
@@ -465,8 +633,6 @@ func (s *selectBuilder[R]) FetchSingle(ctx context.Context, db Querier) (R, erro
 	return row, nil
 }
 
-// FetchOptional returns the single row and true, the zero value and false when
-// the query matches no row, or ErrTooManyRows when it matches more than one.
-func (s *selectBuilder[R]) FetchOptional(ctx context.Context, db Querier) (R, bool, error) {
+func (s *selectBuilder[R]) fetchOptional(ctx context.Context, db Querier) (R, bool, error) {
 	return s.fetchAtMostOne(ctx, db)
 }

@@ -12,6 +12,10 @@ type Record6[T1, T2, T3, T4, T5, T6 any] struct {
 	V6 T6
 }
 
+func (r Record6[T1, T2, T3, T4, T5, T6]) Unpack() (T1, T2, T3, T4, T5, T6) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6
+}
+
 func (r Record6[T1, T2, T3, T4, T5, T6]) Values() []any {
 	return []any{r.V1, r.V2, r.V3, r.V4, r.V5, r.V6}
 }
@@ -43,6 +47,10 @@ type Record7[T1, T2, T3, T4, T5, T6, T7 any] struct {
 	V5 T5
 	V6 T6
 	V7 T7
+}
+
+func (r Record7[T1, T2, T3, T4, T5, T6, T7]) Unpack() (T1, T2, T3, T4, T5, T6, T7) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7
 }
 
 func (r Record7[T1, T2, T3, T4, T5, T6, T7]) Values() []any {
@@ -79,6 +87,10 @@ type Record8[T1, T2, T3, T4, T5, T6, T7, T8 any] struct {
 	V6 T6
 	V7 T7
 	V8 T8
+}
+
+func (r Record8[T1, T2, T3, T4, T5, T6, T7, T8]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8
 }
 
 func (r Record8[T1, T2, T3, T4, T5, T6, T7, T8]) Values() []any {
@@ -118,6 +130,10 @@ type Record9[T1, T2, T3, T4, T5, T6, T7, T8, T9 any] struct {
 	V7 T7
 	V8 T8
 	V9 T9
+}
+
+func (r Record9[T1, T2, T3, T4, T5, T6, T7, T8, T9]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9
 }
 
 func (r Record9[T1, T2, T3, T4, T5, T6, T7, T8, T9]) Values() []any {
@@ -160,6 +176,10 @@ type Record10[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10 any] struct {
 	V8  T8
 	V9  T9
 	V10 T10
+}
+
+func (r Record10[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10
 }
 
 func (r Record10[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10]) Values() []any {
@@ -205,6 +225,10 @@ type Record11[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11 any] struct {
 	V9  T9
 	V10 T10
 	V11 T11
+}
+
+func (r Record11[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11
 }
 
 func (r Record11[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11]) Values() []any {
@@ -253,6 +277,10 @@ type Record12[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12 any] struct {
 	V10 T10
 	V11 T11
 	V12 T12
+}
+
+func (r Record12[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12
 }
 
 func (r Record12[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12]) Values() []any {
@@ -304,6 +332,10 @@ type Record13[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13 any] struct
 	V11 T11
 	V12 T12
 	V13 T13
+}
+
+func (r Record13[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13
 }
 
 func (r Record13[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13]) Values() []any {
@@ -358,6 +390,10 @@ type Record14[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14 any] s
 	V12 T12
 	V13 T13
 	V14 T14
+}
+
+func (r Record14[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14
 }
 
 func (r Record14[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14]) Values() []any {
@@ -415,6 +451,10 @@ type Record15[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15 a
 	V13 T13
 	V14 T14
 	V15 T15
+}
+
+func (r Record15[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15
 }
 
 func (r Record15[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15]) Values() []any {
@@ -475,6 +515,10 @@ type Record16[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V14 T14
 	V15 T15
 	V16 T16
+}
+
+func (r Record16[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16
 }
 
 func (r Record16[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16]) Values() []any {
@@ -538,6 +582,10 @@ type Record17[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V15 T15
 	V16 T16
 	V17 T17
+}
+
+func (r Record17[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16, r.V17
 }
 
 func (r Record17[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17]) Values() []any {
@@ -604,6 +652,10 @@ type Record18[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V16 T16
 	V17 T17
 	V18 T18
+}
+
+func (r Record18[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16, r.V17, r.V18
 }
 
 func (r Record18[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18]) Values() []any {
@@ -673,6 +725,10 @@ type Record19[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V17 T17
 	V18 T18
 	V19 T19
+}
+
+func (r Record19[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16, r.V17, r.V18, r.V19
 }
 
 func (r Record19[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19]) Values() []any {
@@ -745,6 +801,10 @@ type Record20[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V18 T18
 	V19 T19
 	V20 T20
+}
+
+func (r Record20[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16, r.V17, r.V18, r.V19, r.V20
 }
 
 func (r Record20[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20]) Values() []any {
@@ -820,6 +880,10 @@ type Record21[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V19 T19
 	V20 T20
 	V21 T21
+}
+
+func (r Record21[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16, r.V17, r.V18, r.V19, r.V20, r.V21
 }
 
 func (r Record21[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21]) Values() []any {
@@ -898,6 +962,10 @@ type Record22[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, 
 	V20 T20
 	V21 T21
 	V22 T22
+}
+
+func (r Record22[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22]) Unpack() (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5, r.V6, r.V7, r.V8, r.V9, r.V10, r.V11, r.V12, r.V13, r.V14, r.V15, r.V16, r.V17, r.V18, r.V19, r.V20, r.V21, r.V22
 }
 
 func (r Record22[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22]) Values() []any {

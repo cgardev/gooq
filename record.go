@@ -10,6 +10,9 @@ type Record1[T1 any] struct {
 	V1 T1
 }
 
+// Unpack returns the record's column value.
+func (r Record1[T1]) Unpack() T1 { return r.V1 }
+
 // Values returns the column values in projection order.
 func (r Record1[T1]) Values() []any { return []any{r.V1} }
 
@@ -26,6 +29,8 @@ type Record2[T1, T2 any] struct {
 	V1 T1
 	V2 T2
 }
+
+func (r Record2[T1, T2]) Unpack() (T1, T2) { return r.V1, r.V2 }
 
 func (r Record2[T1, T2]) Values() []any { return []any{r.V1, r.V2} }
 
@@ -45,6 +50,8 @@ type Record3[T1, T2, T3 any] struct {
 	V2 T2
 	V3 T3
 }
+
+func (r Record3[T1, T2, T3]) Unpack() (T1, T2, T3) { return r.V1, r.V2, r.V3 }
 
 func (r Record3[T1, T2, T3]) Values() []any { return []any{r.V1, r.V2, r.V3} }
 
@@ -67,6 +74,8 @@ type Record4[T1, T2, T3, T4 any] struct {
 	V3 T3
 	V4 T4
 }
+
+func (r Record4[T1, T2, T3, T4]) Unpack() (T1, T2, T3, T4) { return r.V1, r.V2, r.V3, r.V4 }
 
 func (r Record4[T1, T2, T3, T4]) Values() []any { return []any{r.V1, r.V2, r.V3, r.V4} }
 
@@ -91,6 +100,10 @@ type Record5[T1, T2, T3, T4, T5 any] struct {
 	V3 T3
 	V4 T4
 	V5 T5
+}
+
+func (r Record5[T1, T2, T3, T4, T5]) Unpack() (T1, T2, T3, T4, T5) {
+	return r.V1, r.V2, r.V3, r.V4, r.V5
 }
 
 func (r Record5[T1, T2, T3, T4, T5]) Values() []any { return []any{r.V1, r.V2, r.V3, r.V4, r.V5} }

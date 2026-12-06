@@ -36,3 +36,16 @@ func TestGeneratedSelectsAreValid(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedInsertColumnsAreValid(t *testing.T) {
+	source := generateInsertColumns()
+	if _, err := format.Source([]byte(source)); err != nil {
+		t.Fatalf("generateInsertColumns output does not format: %v", err)
+	}
+	for n := 1; n <= maxInsertArity; n++ {
+		marker := fmt.Sprintf("func (s InsertSetStep) Columns%d[", n)
+		if !strings.Contains(source, marker) {
+			t.Errorf("missing %q in generated insert columns", marker)
+		}
+	}
+}

@@ -34,11 +34,13 @@ func (o *orderTerm) render(b *builder) {
 func (o *orderTerm) orderTerm() {}
 
 func (o *orderTerm) NullsFirst() OrderField {
-	o.nulls = "FIRST"
-	return o
+	cp := *o
+	cp.nulls = "FIRST"
+	return &cp
 }
 
 func (o *orderTerm) NullsLast() OrderField {
-	o.nulls = "LAST"
-	return o
+	cp := *o
+	cp.nulls = "LAST"
+	return &cp
 }
