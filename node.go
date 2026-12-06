@@ -16,15 +16,21 @@ func isNilNode(n node) bool   { return isNilInterface(n) }
 func isNilTable(t Table) bool { return isNilInterface(t) }
 
 // combineBool joins an existing predicate with c under op ("AND" or "OR").
+// Passing a nil condition returns an error node rather than silently dropping
+// the predicate, so a nil filter can never broaden an UPDATE or DELETE.
 func combineBool(existing node, op string, c Condition) node {
 	if isNilNode(c) {
-		return existing
+		return errNode{err: ErrNilOperand}
 	}
 	if existing == nil {
 		return c
 	}
 	return &boolPredicate{op: op, parts: []node{existing, c}}
 }
+
+type errNode struct{ err error }
+
+func (e errNode) render(b *builder) { b.setError(e.err) }
 
 // node is the sealed contract every element of the abstract syntax tree
 // satisfies. Because render is unexported, only types declared inside this

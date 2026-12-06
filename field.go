@@ -63,6 +63,7 @@ type field[T any] struct {
 
 func (f field[T]) render(b *builder) { f.expr.render(b) }
 func (f field[T]) Name() string      { return f.name }
+func (f field[T]) unwrapExpr() node  { return f.expr }
 
 // scanTargetProvider is implemented by typed fields that can allocate a scan
 // destination of their element type. The dynamic Select uses it to scan each

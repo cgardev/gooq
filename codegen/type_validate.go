@@ -8,8 +8,9 @@ import (
 	"go/token"
 	"strconv"
 	"strings"
-	"unicode"
 )
+
+const invalidImportChars = " !\"#$%&'()*,:;<=>?@[\\]^`{|}"
 
 // ValidateImportPath checks that importPath is a syntactically valid, non-local
 // Go import path suitable for a generated import declaration.
@@ -18,7 +19,7 @@ func ValidateImportPath(importPath string) error {
 		return fmt.Errorf("invalid import path %q", importPath)
 	}
 	for _, r := range importPath {
-		if r <= 0x20 || r == 0x7f || strings.ContainsRune(`"'`+"`"+`\`, r) {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune(invalidImportChars, r) {
 			return fmt.Errorf("invalid character in import path %q", importPath)
 		}
 	}
@@ -179,32 +180,7 @@ func validateIndexExpr(base ast.Expr, args []ast.Expr) error {
 	return nil
 }
 
-func defaultPackageName(importPath string) string {
-	parts := strings.Split(importPath, "/")
-	last := parts[len(parts)-1]
-	// Versioned module suffix (e.g. ".../v2") uses the preceding path segment.
-	if len(parts) >= 2 && isMajorVersionSuffix(last) {
-		last = parts[len(parts)-2]
-	}
-	if dot := strings.IndexByte(last, '.'); dot > 0 && isMajorVersionSuffix(last[dot+1:]) {
-		last = last[:dot]
-	}
-	return last
-}
-
-func isMajorVersionSuffix(s string) bool {
-	if len(s) < 2 || s[0] != 'v' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if !unicode.IsDigit(rune(s[i])) {
-			return false
-		}
-	}
-	return true
-}
-
-func exprUsesQualifier(expr, qual string) bool {
+func exprHasSelector(expr string) bool {
 	src := "package p\nvar _ " + strings.TrimSpace(expr) + "\n"
 	file, err := parser.ParseFile(token.NewFileSet(), "", src, 0)
 	if err != nil {
@@ -215,11 +191,9 @@ func exprUsesQualifier(expr, qual string) bool {
 		if found {
 			return false
 		}
-		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == qual {
-				found = true
-				return false
-			}
+		if _, ok := n.(*ast.SelectorExpr); ok {
+			found = true
+			return false
 		}
 		return true
 	})
@@ -227,7 +201,8 @@ func exprUsesQualifier(expr, qual string) bool {
 }
 
 // ValidateTypeOverride checks that a TypeOverride has a valid Go type
-// expression and, when Import is set, a valid import path referenced by GoType.
+// expression and, when Import is set, a valid import path with at least one
+// package selector in GoType so the import cannot be guaranteed unused.
 func ValidateTypeOverride(o TypeOverride) error {
 	if err := ValidateGoTypeExpr(o.GoType); err != nil {
 		return err
@@ -238,9 +213,8 @@ func ValidateTypeOverride(o TypeOverride) error {
 	if err := ValidateImportPath(o.Import); err != nil {
 		return err
 	}
-	qual := defaultPackageName(o.Import)
-	if !exprUsesQualifier(o.GoType, qual) {
-		return fmt.Errorf("type override %q does not reference import %q (%s)", o.GoType, o.Import, qual)
+	if !exprHasSelector(o.GoType) {
+		return fmt.Errorf("type override %q does not reference import %q", o.GoType, o.Import)
 	}
 	return nil
 }

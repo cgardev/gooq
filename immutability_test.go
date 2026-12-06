@@ -96,6 +96,9 @@ func TestNilGuards(t *testing.T) {
 		{"update nil table", func() (string, []any, error) { return Update(nil).Set(Author.Name.Set("a")).SQL() }, ErrNilTable},
 		{"update nil assignment", func() (string, []any, error) { return Update(Author).Set(nil).SQL() }, ErrInvalidAssignment},
 		{"delete nil table", func() (string, []any, error) { return DeleteFrom(nil).SQL() }, ErrNilTable},
+		{"delete nil and", func() (string, []any, error) { return DeleteFrom(Author).Where(True()).And(nil).SQL() }, ErrNilOperand},
+		{"update nil where", func() (string, []any, error) { return Update(Author).Set(Author.Name.Set("a")).Where(nil).SQL() }, ErrNilOperand},
+		{"select nil on", func() (string, []any, error) { return Select1(Author.ID).From(Author).Join(Book).On(nil).SQL() }, ErrNilOperand},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -103,19 +103,22 @@ func TestDetachRawBytesAndFetchOptional(t *testing.T) {
 		db := openFakeDB()
 		defer db.Close()
 
-		buf := []byte("row1")
-		queueRows([]string{"b"}, []driver.Value{buf})
+		buf1 := []byte("row1")
+		buf2 := []byte("row2")
+		queueRows([]string{"b", "nb"}, []driver.Value{buf1, buf2})
 
 		type rawRow struct {
-			B sql.RawBytes `db:"b"`
+			B  sql.RawBytes            `db:"b"`
+			NB *sql.Null[sql.RawBytes] `db:"nb"`
 		}
 		rows, err := FetchInto[rawRow](ctx, db, Select1(Book.Title).From(Book))
 		if err != nil {
 			t.Fatalf("FetchInto: %v", err)
 		}
-		buf[0] = 'X'
-		if string(rows[0].B) != "row1" {
-			t.Fatalf("RawBytes mutated to %q, want row1", string(rows[0].B))
+		buf1[0] = 'X'
+		buf2[0] = 'Y'
+		if string(rows[0].B) != "row1" || rows[0].NB == nil || string(rows[0].NB.V) != "row2" {
+			t.Fatalf("RawBytes mutated: B=%q NB=%+v", string(rows[0].B), rows[0].NB)
 		}
 	})
 
@@ -183,6 +186,23 @@ func TestFetchMapKeyValidationAndRecordNullUnwrap(t *testing.T) {
 		_, err := FetchMap[int64, item](ctx, db, Select1(Author.ID).From(Author), "id")
 		if !errors.Is(err, ErrAmbiguousKeyColumn) {
 			t.Fatalf("err = %v, want ErrAmbiguousKeyColumn", err)
+		}
+	})
+
+	t.Run("converts byte slice key to string and rejects unhashable struct key", func(t *testing.T) {
+		resetFake()
+		db := openFakeDB()
+		defer db.Close()
+		queueRows([]string{"k", "id"}, []driver.Value{[]byte("ab"), int64(1)})
+
+		m, err := FetchMap[string, item](ctx, db, Select1(Author.ID).From(Author), "k")
+		if err != nil || m["ab"].ID != 1 {
+			t.Fatalf("byte->string FetchMap = %+v, %v", m, err)
+		}
+
+		type dynKey struct{ V any }
+		if err := checkKeyHashable(dynKey{V: []byte("ab")}); !errors.Is(err, ErrUnhashableKey) {
+			t.Fatalf("dynKey with []byte err = %v, want ErrUnhashableKey", err)
 		}
 	})
 

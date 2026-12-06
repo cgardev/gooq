@@ -148,9 +148,11 @@ func (b *updateBuilder) From(t Table) UpdateWhereStep {
 
 func (b *updateBuilder) Where(c Condition) UpdateConditionStep {
 	cp := b.clone()
-	if !isNilNode(c) {
-		cp.stmt.where = c
+	if isNilNode(c) {
+		cp.stmt.err = ErrNilOperand
+		return cp
 	}
+	cp.stmt.where = c
 	return cp
 }
 

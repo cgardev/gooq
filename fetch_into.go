@@ -85,7 +85,10 @@ func FetchOneInto[S any](ctx context.Context, db Querier, q statement) (S, error
 	if rows.Next() {
 		return zero, ErrTooManyRows
 	}
-	return first, rows.Err()
+	if err := rows.Err(); err != nil {
+		return zero, err
+	}
+	return first, nil
 }
 
 // FetchMap runs the statement, maps each row into a value of S, and indexes the
@@ -292,30 +295,56 @@ func keyAllowsNull(t reflect.Type) bool {
 	return t.Kind() == reflect.Struct && t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null")
 }
 
-func checkKeyHashable(v any) error {
-	rv := reflect.ValueOf(v)
+func isHashableValue(rv reflect.Value) bool {
 	if !rv.IsValid() {
-		return nil
-	}
-	if !rv.Type().Comparable() {
-		return fmt.Errorf("%w: %T is not comparable", ErrUnhashableKey, v)
+		return true
 	}
 	switch rv.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Func:
+		return false
 	case reflect.Float32, reflect.Float64:
-		if math.IsNaN(rv.Float()) {
-			return fmt.Errorf("%w: NaN %T", ErrUnhashableKey, v)
-		}
+		return !math.IsNaN(rv.Float())
 	case reflect.Complex64, reflect.Complex128:
 		c := rv.Complex()
-		if math.IsNaN(real(c)) || math.IsNaN(imag(c)) {
-			return fmt.Errorf("%w: NaN %T", ErrUnhashableKey, v)
+		return !math.IsNaN(real(c)) && !math.IsNaN(imag(c))
+	case reflect.Interface:
+		return rv.IsNil() || isHashableValue(rv.Elem())
+	case reflect.Struct:
+		return structIsHashable(rv)
+	case reflect.Array:
+		return arrayIsHashable(rv)
+	default:
+		return rv.Type().Comparable()
+	}
+}
+
+func structIsHashable(rv reflect.Value) bool {
+	for i := 0; i < rv.NumField(); i++ {
+		if !isHashableValue(rv.Field(i)) {
+			return false
 		}
+	}
+	return true
+}
+
+func arrayIsHashable(rv reflect.Value) bool {
+	for i := 0; i < rv.Len(); i++ {
+		if !isHashableValue(rv.Index(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+func checkKeyHashable(v any) error {
+	if !isHashableValue(reflect.ValueOf(v)) {
+		return fmt.Errorf("%w: %T", ErrUnhashableKey, v)
 	}
 	return nil
 }
 
 // convertKey turns a scanned key value into the requested key type K, rejecting
-// SQL NULL for non-nullable key types and NaN / unhashable dynamic values.
+// SQL NULL for non-nullable key types and NaN / unhashable runtime values.
 func convertKey[K comparable](scanned any) (K, error) {
 	var zero K
 	keyType := reflect.TypeFor[K]()
@@ -327,16 +356,19 @@ func convertKey[K comparable](scanned any) (K, error) {
 		}
 		return zero, nil
 	}
-	if err := checkKeyHashable(value); err != nil {
-		return zero, err
-	}
 	if typed, ok := value.(K); ok {
+		if err := checkKeyHashable(typed); err != nil {
+			return zero, err
+		}
 		return typed, nil
 	}
-
 	source := reflect.ValueOf(value)
 	if keyType != nil && source.Type().ConvertibleTo(keyType) {
-		return source.Convert(keyType).Interface().(K), nil
+		typed := source.Convert(keyType).Interface().(K)
+		if err := checkKeyHashable(typed); err != nil {
+			return zero, err
+		}
+		return typed, nil
 	}
 	return zero, fmt.Errorf("gooq: cannot use key value of type %T as key type %T", value, zero)
 }

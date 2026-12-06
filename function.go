@@ -128,6 +128,14 @@ type greatestLeastNode struct {
 
 func (g *greatestLeastNode) render(b *builder) {
 	if b.dialect.Name() == "sqlite" {
+		if len(g.args) == 1 {
+			// Single-argument MAX/MIN on SQLite is an aggregate rather than a
+			// scalar function; render the single operand directly.
+			b.writeString("(")
+			g.args[0].render(b)
+			b.writeString(")")
+			return
+		}
 		b.writeString(g.sqliteName)
 	} else {
 		b.writeString(g.pgName)
@@ -138,7 +146,9 @@ func (g *greatestLeastNode) render(b *builder) {
 }
 
 // Greatest returns the greatest of its operands, rendered as GREATEST(a, b, ...)
-// on PostgreSQL and as SQLite's native scalar MAX(a, b, ...) on SQLite.
+// on PostgreSQL (ignoring NULLs unless all arguments are NULL) and as SQLite's
+// native multi-argument scalar MAX(a, b, ...) on SQLite (which returns NULL if
+// any argument is NULL). A single-argument call renders as a scalar expression.
 func Greatest[T any](first Field[T], rest ...any) Field[T] {
 	args := make([]node, 0, len(rest)+1)
 	args = append(args, first)
@@ -149,7 +159,9 @@ func Greatest[T any](first Field[T], rest ...any) Field[T] {
 }
 
 // Least returns the least of its operands, rendered as LEAST(a, b, ...) on
-// PostgreSQL and as SQLite's native scalar MIN(a, b, ...) on SQLite.
+// PostgreSQL (ignoring NULLs unless all arguments are NULL) and as SQLite's
+// native multi-argument scalar MIN(a, b, ...) on SQLite (which returns NULL if
+// any argument is NULL). A single-argument call renders as a scalar expression.
 func Least[T any](first Field[T], rest ...any) Field[T] {
 	args := make([]node, 0, len(rest)+1)
 	args = append(args, first)
@@ -248,6 +260,9 @@ func postgresSQLTypeForReflect(t reflect.Type) string {
 }
 
 func isUntypedCaseBranch(n node) bool {
+	if u, ok := n.(interface{ unwrapExpr() node }); ok {
+		n = u.unwrapExpr()
+	}
 	if _, ok := n.(*bindParam); ok {
 		return true
 	}

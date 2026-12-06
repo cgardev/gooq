@@ -151,9 +151,13 @@ func TestValidateGoTypeExprAndOverrides(t *testing.T) {
 	if err := ValidateTypeOverride(TypeOverride{GoType: "v2pkg.ID", Import: "example.com/v2pkg/v2"}); err != nil {
 		t.Errorf("v2 suffix override failed: %v", err)
 	}
+	if err := ValidateTypeOverride(TypeOverride{GoType: "uuid.UUID", Import: "github.com/satori/go.uuid"}); err != nil {
+		t.Errorf("mismatched package name override failed: %v", err)
+	}
 	for _, bad := range []TypeOverride{
 		{GoType: "uuid.UUID", Import: "../local"},
 		{GoType: "uuid.UUID", Import: `bad"path`},
+		{GoType: "types.ID", Import: "example.com/db@v1/types"},
 		{GoType: "string", Import: "github.com/google/uuid"},
 	} {
 		if err := ValidateTypeOverride(bad); err == nil {

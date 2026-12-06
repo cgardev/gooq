@@ -27,6 +27,8 @@ func TestDialectParityFixes(t *testing.T) {
 		assertSQL(t, SQLite(), g, `MAX("book"."price", ?)`, 10.0)
 		assertSQL(t, Postgres(), l, `LEAST("book"."price", $1)`, 50.0)
 		assertSQL(t, SQLite(), l, `MIN("book"."price", ?)`, 50.0)
+		assertSQL(t, SQLite(), Greatest(Book.Price), `("book"."price")`)
+		assertSQL(t, SQLite(), Least(Book.Price), `("book"."price")`)
 		assertSQL(t, Postgres(), Concat(), `''`)
 		assertSQL(t, SQLite(), Concat(), `''`)
 	})
@@ -51,6 +53,8 @@ func TestDialectParityFixes(t *testing.T) {
 			`CASE WHEN 1 = 1 THEN CAST($1 AS BIGINT) ELSE NULL END`, int64(42))
 		assertSQL(t, Postgres(), Case[bool]().When(True(), true).Else(false).End(),
 			`CASE WHEN 1 = 1 THEN CAST($1 AS BOOLEAN) ELSE CAST($2 AS BOOLEAN) END`, true, false)
+		assertSQL(t, Postgres(), Case[bool]().When(True(), true).ElseField(Raw[bool]("NULL")).End(),
+			`CASE WHEN 1 = 1 THEN CAST($1 AS BOOLEAN) ELSE NULL END`, true)
 		assertSQL(t, Postgres(), Case[[]byte]().When(True(), []byte("a")).Else([]byte("b")).End(),
 			`CASE WHEN 1 = 1 THEN CAST($1 AS BYTEA) ELSE CAST($2 AS BYTEA) END`, []byte("a"), []byte("b"))
 		assertSQL(t, Postgres(), Case[json.RawMessage]().When(True(), json.RawMessage(`{"a":1}`)).Else(json.RawMessage(`{"b":2}`)).End(),
@@ -68,9 +72,9 @@ func TestDialectParityFixes(t *testing.T) {
 	})
 
 	t.Run("raw value placeholder validation skips literals and comments", func(t *testing.T) {
-		f := RawValue[string](`COALESCE('?', "a?b", ?) -- ?`+"\n/* ? */", "ok")
-		assertSQL(t, Postgres(), f, `COALESCE('?', "a?b", $1) -- ?`+"\n/* ? */", "ok")
-		assertSQL(t, SQLite(), f, `COALESCE('?', "a?b", ?) -- ?`+"\n/* ? */", "ok")
+		f := RawValue[string](`COALESCE('?', "a?b", $$?$$, $tag$?$tag$, ?) -- ?`+"\n/* ? */", "ok")
+		assertSQL(t, Postgres(), f, `COALESCE('?', "a?b", $$?$$, $tag$?$tag$, $1) -- ?`+"\n/* ? */", "ok")
+		assertSQL(t, SQLite(), f, `COALESCE('?', "a?b", $$?$$, $tag$?$tag$, ?) -- ?`+"\n/* ? */", "ok")
 
 		_, _, err := Select1(RawValue[int]("? + ?", 1)).SQL()
 		if !errors.Is(err, ErrRawArgMismatch) {

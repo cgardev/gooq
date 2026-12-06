@@ -33,6 +33,27 @@ type rawValueNode struct {
 	args []any
 }
 
+func skipDollarQuoted(sql string, i int) int {
+	if sql[i] != '$' {
+		return i
+	}
+	end := strings.IndexByte(sql[i+1:], '$')
+	if end < 0 {
+		return i
+	}
+	tag := sql[i : i+end+2]
+	for k := 1; k < len(tag)-1; k++ {
+		c := tag[k]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return i
+		}
+	}
+	if closeIdx := strings.Index(sql[i+len(tag):], tag); closeIdx >= 0 {
+		return i + len(tag) + closeIdx + len(tag)
+	}
+	return len(sql)
+}
+
 func skipSQLQuotedOrComment(sql string, i int) int {
 	n := len(sql)
 	c := sql[i]
@@ -47,6 +68,9 @@ func skipSQLQuotedOrComment(sql string, i int) int {
 			}
 		}
 		return n
+	}
+	if c == '$' {
+		return skipDollarQuoted(sql, i)
 	}
 	if c == '-' && i+1 < n && sql[i+1] == '-' {
 		if nl := strings.IndexByte(sql[i+2:], '\n'); nl >= 0 {

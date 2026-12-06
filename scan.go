@@ -156,25 +156,30 @@ func wrapScanTarget(dst any) sql.Scanner {
 	}
 }
 
+func cloneRawBytes(b sql.RawBytes) sql.RawBytes {
+	if b == nil {
+		return nil
+	}
+	cp := make(sql.RawBytes, len(b))
+	copy(cp, b)
+	return cp
+}
+
 func detachRawBytes(dst any) {
 	switch p := dst.(type) {
 	case *sql.RawBytes:
-		if *p != nil {
-			cp := make(sql.RawBytes, len(*p))
-			copy(cp, *p)
-			*p = cp
-		}
+		*p = cloneRawBytes(*p)
 	case **sql.RawBytes:
-		if *p != nil && **p != nil {
-			cp := make(sql.RawBytes, len(**p))
-			copy(cp, **p)
-			**p = cp
+		if *p != nil {
+			**p = cloneRawBytes(**p)
 		}
 	case *sql.Null[sql.RawBytes]:
-		if p != nil && p.Valid && p.V != nil {
-			cp := make(sql.RawBytes, len(p.V))
-			copy(cp, p.V)
-			p.V = cp
+		if p != nil && p.Valid {
+			p.V = cloneRawBytes(p.V)
+		}
+	case **sql.Null[sql.RawBytes]:
+		if p != nil && *p != nil && (*p).Valid {
+			(*p).V = cloneRawBytes((*p).V)
 		}
 	}
 }

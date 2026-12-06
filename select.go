@@ -224,18 +224,16 @@ func (j *joinClause) render(b *builder) {
 		b.setError(ErrNilTable)
 		return
 	}
+	if isNilNode(j.on) {
+		b.setError(ErrNilOperand)
+		return
+	}
 	b.writeString(" ")
 	b.writeString(j.kind)
 	b.writeString(" ")
 	j.tbl.render(b)
-	if j.on != nil {
-		if isNilNode(j.on) {
-			b.setError(ErrNilOperand)
-			return
-		}
-		b.writeString(" ON ")
-		j.on.render(b)
-	}
+	b.writeString(" ON ")
+	j.on.render(b)
 }
 
 // selectBuilder implements the SELECT step chain using copy-on-write cloning so
@@ -312,6 +310,10 @@ func (s *selectBuilder[R]) RightJoin(t Table) SelectOnStep[R] { return s.addJoin
 
 func (s *selectBuilder[R]) On(c Condition) SelectJoinStep[R] {
 	cp := s.clone()
+	if isNilNode(c) {
+		cp.stmt.err = ErrNilOperand
+		return cp
+	}
 	if cp.hasPending && len(cp.stmt.joins) > 0 {
 		cp.stmt.joins[len(cp.stmt.joins)-1].on = c
 		cp.hasPending = false
@@ -321,9 +323,11 @@ func (s *selectBuilder[R]) On(c Condition) SelectJoinStep[R] {
 
 func (s *selectBuilder[R]) Where(c Condition) SelectConditionStep[R] {
 	cp := s.clone()
-	if !isNilNode(c) {
-		cp.stmt.where = c
+	if isNilNode(c) {
+		cp.stmt.err = ErrNilOperand
+		return cp
 	}
+	cp.stmt.where = c
 	return cp
 }
 
@@ -346,9 +350,11 @@ func (s *selectBuilder[R]) GroupBy(fields ...AnyField) SelectHavingStep[R] {
 
 func (s *selectBuilder[R]) Having(c Condition) SelectOrderByStep[R] {
 	cp := s.clone()
-	if !isNilNode(c) {
-		cp.stmt.having = c
+	if isNilNode(c) {
+		cp.stmt.err = ErrNilOperand
+		return cp
 	}
+	cp.stmt.having = c
 	return cp
 }
 
@@ -437,7 +443,10 @@ func (s *selectBuilder[R]) fetchAtMostOne(ctx context.Context, db Querier) (R, b
 	if rows.Next() {
 		return zero, false, ErrTooManyRows
 	}
-	return first, true, rows.Err()
+	if err := rows.Err(); err != nil {
+		return zero, false, err
+	}
+	return first, true, nil
 }
 
 func (s *selectBuilder[R]) FetchOne(ctx context.Context, db Querier) (R, error) {
