@@ -101,12 +101,12 @@ func generateSelects() string {
 		tp := typeParams(n)
 		record := fmt.Sprintf("Record%d[%s]", n, tp)
 
-		// signature parameters: f1 Field[T1], ..., fN Field[TN]
+		// signature parameters: f1 SelectField[T1], ..., fN SelectField[TN]
 		params := make([]string, n)
 		fields := make([]string, n)
 		scans := make([]string, n)
 		for i := 1; i <= n; i++ {
-			params[i-1] = fmt.Sprintf("f%d Field[T%d]", i, i)
+			params[i-1] = fmt.Sprintf("f%d SelectField[T%d]", i, i)
 			fields[i-1] = fmt.Sprintf("f%d", i)
 			scans[i-1] = fmt.Sprintf("&r.V%d", i)
 		}
@@ -114,10 +114,10 @@ func generateSelects() string {
 		fmt.Fprintf(&b, "// Select%d begins a SELECT projecting %d typed columns.\n", n, n)
 		fmt.Fprintf(&b, "func Select%d[%s any](%s) SelectFromStep[%s] {\n",
 			n, tp, strings.Join(params, ", "), record)
-		fmt.Fprintf(&b, "\treturn newSelect([]node{%s}, func(rows *sql.Rows) (%s, error) {\n",
-			strings.Join(fields, ", "), record)
+		fmt.Fprintf(&b, "\tnodes := []node{%s}\n", strings.Join(fields, ", "))
+		fmt.Fprintf(&b, "\treturn newSelect(nodes, func(rows *sql.Rows) (%s, error) {\n", record)
 		fmt.Fprintf(&b, "\t\tvar r %s\n", record)
-		fmt.Fprintf(&b, "\t\terr := scanRow(rows, %s)\n", strings.Join(scans, ", "))
+		fmt.Fprintf(&b, "\t\terr := scanRowForFields(rows, nodes, %s)\n", strings.Join(scans, ", "))
 		b.WriteString("\t\treturn r, err\n\t})\n}\n\n")
 	}
 	return b.String()
@@ -134,7 +134,7 @@ func generateInsertColumns() string {
 		valParams := make([]string, n)
 		valRefs := make([]string, n)
 		for i := 1; i <= n; i++ {
-			colParams[i-1] = fmt.Sprintf("c%d Field[T%d]", i, i)
+			colParams[i-1] = fmt.Sprintf("c%d SelectField[T%d]", i, i)
 			colRefs[i-1] = fmt.Sprintf("c%d", i)
 			valParams[i-1] = fmt.Sprintf("v%d T%d", i, i)
 			valRefs[i-1] = fmt.Sprintf("v%d", i)

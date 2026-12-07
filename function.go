@@ -26,6 +26,17 @@ type funcNode struct {
 	name     string
 	args     []node
 	distinct bool
+	orderBy  []node
+}
+
+func (f *funcNode) clone() *funcNode {
+	if f == nil {
+		return &funcNode{}
+	}
+	cp := *f
+	cp.args = append([]node(nil), f.args...)
+	cp.orderBy = append([]node(nil), f.orderBy...)
+	return &cp
 }
 
 func (f *funcNode) render(b *builder) {
@@ -35,6 +46,10 @@ func (f *funcNode) render(b *builder) {
 		b.writeString("DISTINCT ")
 	}
 	renderList(b, f.args)
+	if len(f.orderBy) > 0 {
+		b.writeString(" ORDER BY ")
+		renderList(b, f.orderBy)
+	}
 	b.writeString(")")
 }
 
@@ -63,42 +78,64 @@ func Function[T any](name string, args ...AnyField) Field[T] {
 	return field[T]{expr: &funcNode{name: name, args: nodes}, name: name}
 }
 
-// Count returns the COUNT of the given field's non-null values as a Field[int64].
-func Count(f AnyField) Field[int64] {
-	return field[int64]{expr: &funcNode{name: "COUNT", args: []node{f}}, name: "count"}
+// Count returns the COUNT of the given field's non-null values as an
+// AggregateField[int64] supporting FilterWhere and Over.
+func Count(f AnyField) AggregateField[int64] {
+	if isNilNode(f) {
+		return newAggregateField[int64](&aggNode{err: ErrNilOperand}, "count")
+	}
+	return newAggregateField[int64](&aggNode{fn: &funcNode{name: "COUNT", args: []node{f}}}, "count")
 }
 
-// CountStar returns COUNT(*), counting every row regardless of nulls, as a
-// Field[int64].
-func CountStar() Field[int64] {
-	return field[int64]{expr: &funcNode{name: "COUNT", args: []node{starNode{}}}, name: "count"}
+// CountStar returns COUNT(*), counting every row regardless of nulls, as an
+// AggregateField[int64] supporting FilterWhere and Over.
+func CountStar() AggregateField[int64] {
+	return newAggregateField[int64](&aggNode{fn: &funcNode{name: "COUNT", args: []node{starNode{}}}}, "count")
 }
 
 // CountDistinct returns COUNT(DISTINCT field), counting the distinct non-null
-// values of the field, as a Field[int64].
-func CountDistinct(f AnyField) Field[int64] {
-	return field[int64]{expr: &funcNode{name: "COUNT", args: []node{f}, distinct: true}, name: "count"}
+// values of the field, as an AggregateField[int64].
+func CountDistinct(f AnyField) AggregateField[int64] {
+	if isNilNode(f) {
+		return newAggregateField[int64](&aggNode{err: ErrNilOperand}, "count")
+	}
+	return newAggregateField[int64](&aggNode{fn: &funcNode{name: "COUNT", args: []node{f}, distinct: true}}, "count")
 }
 
-// Sum returns the SUM aggregate of the given field, preserving the field's type.
-func Sum[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "SUM", args: []node{f}}, name: "sum"}
+// Sum returns the SUM aggregate of the given field, preserving the field's type
+// as an AggregateField[T] supporting FilterWhere and Over.
+func Sum[T any](f Field[T]) AggregateField[T] {
+	if isNilNode(f) {
+		return newAggregateField[T](&aggNode{err: ErrNilOperand}, "sum")
+	}
+	return newAggregateField[T](&aggNode{fn: &funcNode{name: "SUM", args: []node{f}}}, "sum")
 }
 
-// Avg returns the AVG aggregate of the given field as a Field[float64], since an
-// average is computed in floating point regardless of the operand type.
-func Avg[T any](f Field[T]) Field[float64] {
-	return field[float64]{expr: &funcNode{name: "AVG", args: []node{f}}, name: "avg"}
+// Avg returns the AVG aggregate of the given field as an AggregateField[float64]
+// supporting FilterWhere and Over.
+func Avg[T any](f Field[T]) AggregateField[float64] {
+	if isNilNode(f) {
+		return newAggregateField[float64](&aggNode{err: ErrNilOperand}, "avg")
+	}
+	return newAggregateField[float64](&aggNode{fn: &funcNode{name: "AVG", args: []node{f}}}, "avg")
 }
 
-// Min returns the MIN aggregate of the given field, preserving the field's type.
-func Min[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "MIN", args: []node{f}}, name: "min"}
+// Min returns the MIN aggregate of the given field, preserving the field's type
+// as an AggregateField[T] supporting FilterWhere and Over.
+func Min[T any](f Field[T]) AggregateField[T] {
+	if isNilNode(f) {
+		return newAggregateField[T](&aggNode{err: ErrNilOperand}, "min")
+	}
+	return newAggregateField[T](&aggNode{fn: &funcNode{name: "MIN", args: []node{f}}}, "min")
 }
 
-// Max returns the MAX aggregate of the given field, preserving the field's type.
-func Max[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "MAX", args: []node{f}}, name: "max"}
+// Max returns the MAX aggregate of the given field, preserving the field's type
+// as an AggregateField[T] supporting FilterWhere and Over.
+func Max[T any](f Field[T]) AggregateField[T] {
+	if isNilNode(f) {
+		return newAggregateField[T](&aggNode{err: ErrNilOperand}, "max")
+	}
+	return newAggregateField[T](&aggNode{fn: &funcNode{name: "MAX", args: []node{f}}}, "max")
 }
 
 // Coalesce returns the first non-null operand, rendered as COALESCE(a, b, ...).
@@ -180,6 +217,7 @@ type caseWhen struct {
 // caseNode renders a searched CASE expression: a sequence of WHEN/THEN branches
 // followed by an optional ELSE and a terminating END.
 type caseNode struct {
+	subject     node
 	whens       []caseWhen
 	hasElse     bool
 	elseVal     node
@@ -313,6 +351,10 @@ func (c *caseNode) render(b *builder) {
 		}
 	}
 	b.writeString("CASE")
+	if c.subject != nil {
+		b.writeString(" ")
+		c.subject.render(b)
+	}
 	for _, w := range c.whens {
 		if isNilNode(w.cond) {
 			b.setError(ErrNilOperand)
@@ -402,36 +444,32 @@ func Cast[T any](f AnyField, sqlType string) Field[T] {
 	return field[T]{expr: &castNode{inner: f, sqlType: strings.TrimSpace(sqlType)}, name: "cast"}
 }
 
-// Upper returns UPPER(field), the uppercase form of the text field.
-func Upper(f Field[string]) Field[string] {
-	return field[string]{expr: &funcNode{name: "UPPER", args: []node{f}}, name: "upper"}
+// Upper returns UPPER(field) as a covariant StringField.
+func Upper(f Field[string]) StringField {
+	return stringField{field: field[string]{expr: &funcNode{name: "UPPER", args: []node{f}}, name: "upper"}}
 }
 
-// Lower returns LOWER(field), the lowercase form of the text field.
-func Lower(f Field[string]) Field[string] {
-	return field[string]{expr: &funcNode{name: "LOWER", args: []node{f}}, name: "lower"}
+// Lower returns LOWER(field) as a covariant StringField.
+func Lower(f Field[string]) StringField {
+	return stringField{field: field[string]{expr: &funcNode{name: "LOWER", args: []node{f}}, name: "lower"}}
 }
 
-// Length returns LENGTH(field), the character length of the text field, as a
-// Field[int64].
-func Length(f Field[string]) Field[int64] {
-	return field[int64]{expr: &funcNode{name: "LENGTH", args: []node{f}}, name: "length"}
+// Length returns LENGTH(field) as a covariant NumericField[int64].
+func Length(f Field[string]) NumericField[int64] {
+	return numericField[int64]{field: field[int64]{expr: &funcNode{name: "LENGTH", args: []node{f}}, name: "length"}}
 }
 
-// Trim returns TRIM(field), the text field with leading and trailing whitespace
-// removed.
-func Trim(f Field[string]) Field[string] {
-	return field[string]{expr: &funcNode{name: "TRIM", args: []node{f}}, name: "trim"}
+// Trim returns TRIM(field) as a covariant StringField.
+func Trim(f Field[string]) StringField {
+	return stringField{field: field[string]{expr: &funcNode{name: "TRIM", args: []node{f}}, name: "trim"}}
 }
 
-// Abs returns ABS(field), the absolute value of the numeric field, preserving the
-// field's type.
-func Abs[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "ABS", args: []node{f}}, name: "abs"}
+// Abs returns ABS(field) as a covariant NumericField[T].
+func Abs[T any](f Field[T]) NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &funcNode{name: "ABS", args: []node{f}}, name: "abs"}}
 }
 
-// Round returns ROUND(field), the numeric field rounded to the nearest integer,
-// preserving the field's type.
-func Round[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "ROUND", args: []node{f}}, name: "round"}
+// Round returns ROUND(field) as a covariant NumericField[T].
+func Round[T any](f Field[T]) NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &funcNode{name: "ROUND", args: []node{f}}, name: "round"}}
 }

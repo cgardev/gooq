@@ -1,165 +1,202 @@
 ---
 title: Fetching and Mapping
-description: Terminal fetch methods, struct mapping helpers, transactions, and the Querier interface in gooq.
+description: Terminal fetch methods, Go 1.27 fluent struct mapping, *gooq.DB client, hooks, error translation, and nested SAVEPOINT transactions.
 ---
 
-Once a query is built it must be turned into SQL or executed. This page covers the
-terminal methods, the helpers that map rows into Go structs, and how to run work
-inside a transaction.
+Once a query is built it must be turned into SQL or executed. This page covers
+the terminal methods, fluent struct mapping, the `*gooq.DB` client wrapper,
+error translation, and transaction helpers.
 
-## The Querier interface
+## The Querier interface and `*gooq.DB`
 
-Fetch and execute methods accept a `gooq.Querier`, which is satisfied by both
-`*sql.DB` and `*sql.Tx`. The same query therefore runs unchanged on a connection
-pool or inside a transaction.
+Fetch and execute methods accept a `gooq.Querier`, which is satisfied by
+`*sql.DB`, `*sql.Tx`, and `*gooq.DB`. Wrap a `*sql.DB` (or `*sql.Tx`) in
+`gooq.NewDB` to configure a default dialect, execution hooks, and schema/table
+remapping once instead of repeating `.Using(dialect)` on every statement:
+
+```go
+qdb := gooq.NewDB(conn, gooq.Postgres()).
+	WithMapping(gooq.RenderMapping{
+		Schemas: map[string]string{"public": "tenant_42"},
+	}).
+	WithHooks(gooq.ExecuteHookFuncs{
+		BeforeFunc: func(ctx context.Context, ev *gooq.ExecuteEvent) context.Context {
+			log.Printf("SQL: %s args=%v", ev.SQL, ev.Args)
+			return ctx
+		},
+		AfterFunc: func(ctx context.Context, ev *gooq.ExecuteEvent) {
+			if ev.Err != nil {
+				log.Printf("SQL error (%s): %v", ev.Duration, ev.Err)
+			}
+		},
+	})
+```
+
+An explicit `.Using(d)` on a statement always takes precedence over the dialect
+configured on `*gooq.DB`. Multiple hooks execute `Before` in FIFO order and
+`After` in LIFO order.
 
 ## Rendering SQL
 
-`SQL` renders for the default dialect; `SQLFor` renders for a specific dialect.
-Both return `(string, []any, error)`.
+`SQL` renders for the bound (or default PostgreSQL) dialect; `SQLFor` renders
+for an explicit dialect. Both return `(string, []any, error)`. For logging and
+debugging, `SQLInlined(stmt)` and `SQLInlinedFor(stmt, d)` render the statement
+with every bind argument safely formatted as a SQL literal.
 
 ```go
 sqlText, args, err := gooq.Select1(db.Book.Id).
-    From(db.Book).
-    Where(db.Book.InPrint.EQ(true)).
-    SQLFor(gooq.Postgres())
-```
+	From(db.Book).
+	Where(db.Book.InPrint.EQ(true)).
+	SQLFor(gooq.Postgres())
 
-`Using(dialect)` binds a dialect to the query before a fetch, so the fetch renders
-for that dialect rather than the default. See
-[Dialects](/gooq/reference/dialects/).
+debugSQL, err := gooq.SQLInlinedFor(
+	gooq.Select1(db.Book.Id).From(db.Book).Where(db.Book.Price.GT(20.0)),
+	gooq.Postgres(),
+)
+```
 
 ## Fetching rows directly
 
-The `SELECT` terminals return scanned values typed by the projected columns:
+Every `SELECT` step exposes these execution terminals returning positional
+`RecordN` rows (or dynamic `Record` rows from `gooq.Select`):
 
-- `Fetch(ctx, conn)` returns all rows.
-- `FetchOne(ctx, conn)` returns the first row, or `sql.ErrNoRows` when empty.
-- `FetchSingle(ctx, conn)` requires exactly one row. It returns `sql.ErrNoRows`
-  when the result is empty and `gooq.ErrTooManyRows` when more than one row
-  matches.
-- `FetchOptional(ctx, conn)` returns `(row, found, error)`, where `found` is
-  false when no row matched and the error is `gooq.ErrTooManyRows` when more than
-  one matched.
+- `Fetch(ctx, db)` — returns all rows (`[]R`).
+- `FetchOne(ctx, db)` — returns the single row, zero value when empty, or
+  `gooq.ErrTooManyRows` when more than one row matches.
+- `FetchSingle(ctx, db)` — requires exactly one row; returns `sql.ErrNoRows`
+  when empty and `gooq.ErrTooManyRows` when more than one matches.
+- `FetchOptional(ctx, db)` — returns `(row, found, error)` (`found == false` on
+  zero rows, `ErrTooManyRows` on >1).
+- `FetchAny(ctx, db)` — returns the first row and `true` (or zero and `false`
+  when empty) without erroring when more rows exist.
+- `FetchSeq(ctx, db)` — streams rows lazily as `iter.Seq2[R, error]`.
+- `FetchExists(ctx, db)` — returns `bool` (`SELECT EXISTS(...)`).
+- `FetchCount(ctx, db)` — returns `int64` (`SELECT COUNT(*) FROM (...)`).
+- `FetchAs[U](ctx, db, mapFn)` — maps every row `R` into `U` via `mapFn`.
+
+`Record1` through `Record22` also expose `.Unpack()` for multi-value
+destructuring, and dynamic `Record` exposes Go 1.27 typed accessors
+`rec.Field(col)`, `rec.Value[T]("name")`, and `rec.ValueAt[T](0)`:
 
 ```go
 rows, err := gooq.Select2(db.Book.Id, db.Book.Title).
-    From(db.Book).
-    Where(db.Book.InPrint.EQ(true)).
-    Fetch(ctx, conn)
-```
+	From(db.Book).
+	Where(db.Book.InPrint.EQ(true)).
+	Fetch(ctx, qdb)
 
-## Mapping into structs
-
-The `FetchInto` family maps rows into Go structs by matching `db` struct tags to
-the selected columns. Columns without a matching field are ignored, and fields
-without a matching column keep their zero value. Each helper takes the context, a
-`Querier`, and the query; the map and group helpers also take the key column
-name.
-
-`FetchInto[S]` returns a slice of structs:
-
-```go
-type BookRow struct {
-    ID    string  `db:"id"`
-    Title string  `db:"title"`
-    Price float64 `db:"price"`
-}
-
-books, err := gooq.FetchInto[BookRow](ctx, conn,
-    gooq.Select3(db.Book.Id, db.Book.Title, db.Book.Price).
-        From(db.Book),
-)
-```
-
-`FetchOneInto[S]` returns a single struct (the first row), or `sql.ErrNoRows`
-when the result is empty.
-
-```go
-book, err := gooq.FetchOneInto[BookRow](ctx, conn,
-    gooq.Select3(db.Book.Id, db.Book.Title, db.Book.Price).
-        From(db.Book).
-        Where(db.Book.Id.EQ("b0000000-0000-0000-0000-000000000001")),
-)
-```
-
-### Nullable columns
-
-Map nullable columns to `sql.Null[T]` (or a pointer) so absent values scan
-cleanly. The `Subtitle` column, for example, is `Field[sql.Null[string]]`:
-
-```go
-type BookRow struct {
-    Title    string           `db:"title"`
-    Subtitle sql.Null[string] `db:"subtitle"`
+for _, row := range rows {
+	id, title := row.Unpack()
+	_ = id
+	_ = title
 }
 ```
 
-### FetchMap and FetchGroups
+## Fluent struct mapping (Go 1.27)
 
-`FetchMap[K, S]` keys each row struct by the value of one column, producing a
-`map[K]S`. The key column name is passed as the final argument.
+Every `SELECT` and `RETURNING` step embeds Go 1.27 generic terminal methods that
+map rows directly into Go structs by matching `db` struct tags (falling back to
+case-insensitive Go field names):
+
+- `.FetchInto[S](ctx, db)` — `([]S, error)`
+- `.FetchOneInto[S](ctx, db)` — `(S, error)`
+- `.FetchSingleInto[S](ctx, db)` — `(S, error)`
+- `.FetchOptionalInto[S](ctx, db)` — `(S, bool, error)`
+- `.FetchAnyInto[S](ctx, db)` — `(S, bool, error)`
+- `.FetchSeqInto[S](ctx, db)` — `iter.Seq2[S, error]`
+- `.FetchMap[K, S](ctx, db, keyColumn)` — `(map[K]S, error)`
+- `.FetchMapBy[S, K](ctx, db, keyFn)` — `(map[K]S, error)`
+- `.FetchGroups[K, S](ctx, db, keyColumn)` — `(map[K][]S, error)`
+- `.FetchGroupsBy[S, K](ctx, db, keyFn)` — `(map[K][]S, error)`
 
 ```go
-byID, err := gooq.FetchMap[string, BookRow](ctx, conn,
-    gooq.Select3(db.Book.Id, db.Book.Title, db.Book.Price).
-        From(db.Book),
-    "id",
-)
+type BookRow struct {
+	ID       string           `db:"id"`
+	Title    string           `db:"title"`
+	Subtitle sql.Null[string] `db:"subtitle"`
+	Price    float64          `db:"price"`
+}
+
+books, err := gooq.Select4(db.Book.Id, db.Book.Title, db.Book.Subtitle, db.Book.Price).
+	From(db.Book).
+	FetchInto[BookRow](ctx, qdb)
+
+byID, err := gooq.Select2(db.Book.Id, db.Book.Title).
+	From(db.Book).
+	FetchMapBy(ctx, qdb, func(b BookRow) string { return b.ID })
+
+for book, err := range gooq.Select2(db.Book.Id, db.Book.Title).
+	From(db.Book).
+	FetchSeqInto[BookRow](ctx, qdb) {
+	if err != nil {
+		return err
+	}
+	_ = book
+}
 ```
 
-`FetchGroups[K, S]` groups rows under a shared key, producing a `map[K][]S`,
-which is useful for one-to-many relationships.
-
-```go
-byAuthor, err := gooq.FetchGroups[string, BookRow](ctx, conn,
-    gooq.Select3(db.Book.AuthorId, db.Book.Title, db.Book.Price).
-        From(db.Book),
-    "author_id",
-)
-```
+The package-level helpers `gooq.FetchInto`, `gooq.FetchOneInto`,
+`gooq.FetchMap`, `gooq.FetchGroups`, `gooq.ReturningInto`, and
+`gooq.ReturningOneInto` remain available for callers that prefer free functions.
 
 ## Mapping RETURNING rows
 
-For statements with a `Returning` clause, `ReturningInto[S]` maps all returned
-rows into a slice and `ReturningOneInto[S]` maps a single returned row.
+`Returning` and typed `Returning1` through `Returning6` return a
+`ReturningStep[R]` exposing the exact same fluent fetch surface (`Fetch`,
+`FetchSingle`, `FetchOptional`, `FetchAny`, `FetchSeq`, `FetchInto[S]`,
+`FetchSingleInto[S]`, `FetchMap`, `FetchGroups`, `FetchAs`, and `Execute`):
 
 ```go
-inserted, err := gooq.ReturningOneInto[BookRow](ctx, conn,
-    gooq.InsertInto(db.Book).
-        Columns(db.Book.AuthorId, db.Book.Title).
-        Values("b0000000-0000-0000-0000-000000000001", "Go in Action").
-        Returning(db.Book.Id, db.Book.Title, db.Book.Price),
-)
+inserted, err := gooq.InsertInto(db.Book).
+	Columns2(db.Book.AuthorId, db.Book.Title).
+	Values("a0000000-0000-0000-0000-000000000001", "Go in Action").
+	Returning2(db.Book.Id, db.Book.CreatedAt).
+	FetchSingle(ctx, qdb)
 ```
 
-## Transactions
+## Error translation
 
-`WithTx` begins a transaction on a `*sql.DB`, runs the supplied function, and
-commits if it returns nil or rolls back if it returns an error (or panics). The
-`*sql.Tx` it passes satisfies `Querier`, so every query and statement runs
-unchanged inside the transaction.
+Execution methods automatically wrap PostgreSQL SQLSTATE codes and SQLite
+extended error codes with portable sentinel errors via `gooq.TranslateError`:
+
+- `gooq.ErrUniqueViolation` (PG `23505`, SQLite `2067` / `1555` / `2579`)
+- `gooq.ErrForeignKeyViolation` (PG `23503`, SQLite `787`)
+- `gooq.ErrNotNullViolation` (PG `23502`, SQLite `1299`)
+- `gooq.ErrCheckViolation` (PG `23514`, SQLite `275`)
+- `gooq.ErrSerializationFailure` (PG `40001`, SQLite `BUSY` / `LOCKED`)
+- `gooq.ErrDeadlock` (PG `40P01`)
+
+Inspect them with `errors.Is(err, gooq.ErrUniqueViolation)` without importing
+any database driver package.
+
+## Transactions and nested SAVEPOINTs
+
+`WithTx`, `WithTxOpts`, `WithTxResult[T]`, and `WithTxResultOpts[T]` run a
+callback inside a transaction on `*sql.DB`, committing on `nil` error and
+rolling back on error, panic, or `runtime.Goexit`:
 
 ```go
-err := gooq.WithTx(ctx, conn, func(tx *sql.Tx) error {
-    author, err := gooq.ReturningOneInto[AuthorRow](ctx, tx,
-        gooq.InsertInto(db.Author).
-            Columns(db.Author.Name, db.Author.Email).
-            Values("Ada Lovelace", "ada@example.com").
-            Returning(db.Author.Id),
-    )
-    if err != nil {
-        return err
-    }
-
-    _, err = gooq.InsertInto(db.Book).
-        Columns(db.Book.AuthorId, db.Book.Title).
-        Values(author.ID, "Go in Action").
-        Execute(ctx, tx)
-    return err
+authorID, err := gooq.WithTxResult(ctx, conn, func(tx *sql.Tx) (string, error) {
+	row, err := gooq.InsertInto(db.Author).
+		Columns2(db.Author.Name, db.Author.Email).
+		Values("Ada Lovelace", "ada@example.com").
+		Returning1(db.Author.Id).
+		FetchSingle(ctx, tx)
+	return row.V1, err
 })
 ```
 
-Returning an error from the function rolls the whole transaction back, so partial
-writes never become visible. Note that `WithTx` requires a `*sql.DB`
-specifically, since it begins the transaction itself.
+On `*gooq.DB`, call `qdb.Tx`, `qdb.TxOpts`, `qdb.TxResult[T]`, or
+`qdb.TxResultOpts[T]`. Nested calls automatically manage monotonic SQL
+`SAVEPOINT`s (`SAVEPOINT`, `RELEASE SAVEPOINT`, `ROLLBACK TO SAVEPOINT`), so an
+inner rollback does not abort the enclosing transaction:
+
+```go
+err := qdb.Tx(ctx, func(tx *gooq.DB) error {
+	// Outer work...
+	_ = tx.Tx(ctx, func(sp *gooq.DB) error {
+		// Rolled back to savepoint on error without aborting tx.
+		return errRecoverable
+	})
+	return nil
+})
+```

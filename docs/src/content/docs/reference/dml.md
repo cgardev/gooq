@@ -1,24 +1,26 @@
 ---
 title: Data Modification
-description: INSERT, UPDATE, and DELETE in gooq, including upserts, RETURNING, INSERT...SELECT, and batch execution.
+description: INSERT, UPDATE, and DELETE in gooq, including typed ColumnsN, ReturningN, full ON CONFLICT, BatchBind, and chunked BulkInsert.
 ---
 
 gooq provides typed builders for `INSERT`, `UPDATE`, and `DELETE`. Each builder
-ends in a terminal method that renders SQL (`SQL`, `SQLFor`, `Using`) or executes
-the statement (`Execute`). The statements that return rows expose `Returning`
-together with the `ReturningInto`/`ReturningOneInto` mapping helpers documented in
+ends in a terminal method that renders SQL (`SQL`, `SQLFor`, `Using`) or
+executes the statement (`Execute`). Statements with `Returning` or
+`Returning1..6` expose the full fluent fetch surface documented in
 [Fetching and mapping](/gooq/reference/fetching-and-mapping/).
 
 ## INSERT
 
-Start with `InsertInto`, name the target `Columns`, and supply one or more
-`Values` rows.
+Start with `InsertInto`, declare target columns with typed `Columns1` through
+`Columns8` (or dynamic `Columns`), and supply one or more `Values` rows.
+`Columns1..8` check each value's Go type at compile time and accept both
+`Field[T]` and `NullField[T]`:
 
 ```go
 result, err := gooq.InsertInto(db.Book).
-    Columns(db.Book.AuthorId, db.Book.Title, db.Book.Price).
-    Values("b0000000-0000-0000-0000-000000000001", "Go in Action", 39.99).
-    Execute(ctx, conn)
+	Columns3(db.Book.AuthorId, db.Book.Title, db.Book.Price).
+	Values("a0000000-0000-0000-0000-000000000001", "Go in Action", 39.99).
+	Execute(ctx, qdb)
 ```
 
 ```sql
@@ -29,19 +31,19 @@ Multiple `Values` calls insert several rows in one statement:
 
 ```go
 query := gooq.InsertInto(db.Book).
-    Columns(db.Book.AuthorId, db.Book.Title).
-    Values("b0000000-0000-0000-0000-000000000001", "First").
-    Values("b0000000-0000-0000-0000-000000000001", "Second")
+	Columns2(db.Book.AuthorId, db.Book.Title).
+	Values("a0000000-0000-0000-0000-000000000001", "First").
+	Values("a0000000-0000-0000-0000-000000000001", "Second")
 ```
 
-Alternatively, build a row with `Set` assignments, insert defaults with
-`DefaultValues`, or insert the result of a subquery with `Select` (see
-[INSERT ... SELECT](#insert--select) below).
+Alternatively, build a row with `Set` assignments (`Set`, `SetField`, `SetNull`,
+`SetDefault`, `SetSubquery`, and `SetValue` on nullable fields), insert defaults
+with `DefaultValues`, or insert the result of a subquery with `Select`:
 
 ```go
 query := gooq.InsertInto(db.Author).
-    Set(db.Author.Name.Set("Ada Lovelace")).
-    Set(db.Author.Email.Set("ada@example.com"))
+	Set(db.Author.Name.Set("Ada Lovelace")).
+	Set(db.Author.Email.Set("ada@example.com"))
 ```
 
 An insert with no columns or rows returns `gooq.ErrEmptyInsert`; a row whose
@@ -49,177 +51,120 @@ value count differs from the column count returns `gooq.ErrColumnValueMismatch`.
 
 ## ON CONFLICT (upsert)
 
-`OnConflict` names the conflict-target columns. Follow it with `DoUpdateSet` to
-update the existing row, or `DoNothing` to ignore the conflict. The shortcut
-`OnConflictDoNothing` ignores any conflict without naming columns.
+`OnConflict` names the conflict-target columns, with optional `.Where(cond)` for
+partial unique indexes. On PostgreSQL, `OnConflictOnConstraint("constraint")`
+targets a named constraint directly (`ErrConflictConstraintUnsupported` on
+SQLite). Follow with `DoUpdateSet` (optionally chained with `.Set(...)` and
+`.Where(cond)`) or `DoNothing`.
 
 ```go
 query := gooq.InsertInto(db.Author).
-    Columns(db.Author.Name, db.Author.Email).
-    Values("Ada Lovelace", "ada@example.com").
-    OnConflict(db.Author.Email).
-    DoUpdateSet(
-        db.Author.Name.Set("Ada Lovelace"),
-    )
-```
-
-```sql
-INSERT INTO "author" ("name", "email") VALUES ($1, $2)
-ON CONFLICT ("email") DO UPDATE SET "name" = $3
-```
-
-To copy the rejected row's value into the update, use `SetToExcluded`, which
-references the special excluded row. On PostgreSQL this renders as `EXCLUDED.`;
-on SQLite it renders as `excluded.`.
-
-```go
-query := gooq.InsertInto(db.Author).
-    Columns(db.Author.Name, db.Author.Email).
-    Values("Ada Lovelace", "ada@example.com").
-    OnConflict(db.Author.Email).
-    DoUpdateSet(gooq.SetToExcluded(db.Author.Name))
+	Columns2(db.Author.Name, db.Author.Email).
+	Values("Ada Lovelace", "ada@example.com").
+	OnConflict(db.Author.Email).
+	DoUpdateSet(gooq.SetToExcluded(db.Author.Name)).
+	Where(db.Author.Name.NE("Locked"))
 ```
 
 ```sql
 INSERT INTO "author" ("name", "email") VALUES ($1, $2)
 ON CONFLICT ("email") DO UPDATE SET "name" = EXCLUDED."name"
+WHERE "author"."name" <> $3
 ```
 
-`DoNothing` (or `OnConflictDoNothing`) skips conflicting rows silently:
-
-```go
-query := gooq.InsertInto(db.Author).
-    Columns(db.Author.Name, db.Author.Email).
-    Values("Ada Lovelace", "ada@example.com").
-    OnConflictDoNothing()
-```
+`SetToExcluded` references the rejected row (`EXCLUDED.` on PostgreSQL,
+`excluded.` on SQLite). `DoNothing` or `OnConflictDoNothing` silently skips
+conflicting rows.
 
 ## RETURNING
 
-`Returning` appends a `RETURNING` clause so the statement yields the affected
-rows. Both PostgreSQL and SQLite render it natively. A call with no columns
-renders `RETURNING *`.
+`Returning` (dynamic `Record`) and `Returning1` through `Returning6` (typed
+`Record1`..`Record6`, supporting both `Field[T]` and `NullField[T]`) append a
+`RETURNING` clause on both PostgreSQL and SQLite:
 
 ```go
-query := gooq.InsertInto(db.Book).
-    Columns(db.Book.AuthorId, db.Book.Title).
-    Values("b0000000-0000-0000-0000-000000000001", "Go in Action").
-    Returning(db.Book.Id, db.Book.CreatedAt)
+row, err := gooq.InsertInto(db.Book).
+	Columns2(db.Book.AuthorId, db.Book.Title).
+	Values("a0000000-0000-0000-0000-000000000001", "Go in Action").
+	Returning2(db.Book.Id, db.Book.CreatedAt).
+	FetchSingle(ctx, qdb)
 ```
 
 ```sql
 INSERT INTO "book" ("author_id", "title") VALUES ($1, $2) RETURNING "id", "created_at"
 ```
 
-`RETURNING` columns are emitted unqualified. Map the returned rows with
-`gooq.ReturningInto` or `gooq.ReturningOneInto`. The sentinel
-`gooq.ErrReturningUnsupported` exists as a guard for any dialect that does not
-support `RETURNING`; neither supported dialect triggers it.
-
 ## INSERT ... SELECT
 
-`Select` inserts the rows produced by a subquery. The subquery's columns must
-line up with the named `Columns`.
+`Select` inserts rows produced by a subquery. On `Columns1..8`, `Select`
+enforces that the subquery's `RecordN` matches the declared column types at
+compile time:
 
 ```go
 source := gooq.Select2(db.Book.AuthorId, db.Book.Title).
-    From(db.Book).
-    Where(db.Book.Status.EQ(db.BookStatusOutOfPrint))
+	From(db.Book).
+	Where(db.Book.Status.EQ(db.BookStatusOutOfPrint))
 
 query := gooq.InsertInto(db.Book).
-    Columns(db.Book.AuthorId, db.Book.Title).
-    Select(source)
-```
-
-```sql
-INSERT INTO "book" ("author_id", "title")
-SELECT "book"."author_id", "book"."title" FROM "book" WHERE "book"."status" = $1
+	Columns2(db.Book.AuthorId, db.Book.Title).
+	Select(source)
 ```
 
 ## UPDATE
 
-`Update` targets a table, `Set` applies assignments, and `Where` scopes the
-change. `From` adds a secondary table whose columns can drive the update
-(`UPDATE ... FROM`), and `Returning` yields the modified rows.
+`Update` targets a table, `Set` applies assignments (including `SetField`,
+`SetNull`, `SetDefault`, and `SetSubquery`), `From` adds secondary tables
+(`UPDATE ... FROM`), `Where`/`And`/`Or` scopes the change, and `Returning` /
+`Returning1..6` yields modified rows:
 
 ```go
-result, err := gooq.Update(db.Book).
-    Set(db.Book.InPrint.Set(false)).
-    Set(db.Book.Status.Set(db.BookStatusOutOfPrint)).
-    Where(db.Book.PageCount.LT(int64(50))).
-    Execute(ctx, conn)
+updated, err := gooq.Update(db.Book).
+	Set(db.Book.Price.SetField(db.Book.Price.Mul(1.1))).
+	Set(db.Book.Status.Set(db.BookStatusInPrint)).
+	Where(db.Book.PageCount.GE(int64(100))).
+	Returning2(db.Book.Id, db.Book.Price).
+	Fetch(ctx, qdb)
 ```
 
-```sql
-UPDATE "book" SET "in_print" = $1, "status" = $2 WHERE "book"."page_count" < $3
-```
-
-An `UPDATE ... FROM` joins another table into the update:
-
-```go
-query := gooq.Update(db.Book).
-    Set(db.Book.InPrint.Set(false)).
-    From(db.Author).
-    Where(db.Author.Id.EQField(db.Book.AuthorId)).
-    And(db.Author.Name.EQ("Retired Author"))
-```
-
-```sql
-UPDATE "book" SET "in_print" = $1 FROM "author"
-WHERE "author"."id" = "book"."author_id" AND "author"."name" = $2
-```
+`SetDefault` emits `DEFAULT` on PostgreSQL and returns
+`gooq.ErrDefaultExprUnsupported` on SQLite.
 
 ## DELETE
 
-`DeleteFrom` targets a table and `Where` scopes the deletion. `UsingTable` adds a
-table for the `DELETE ... USING` form, and `Returning` yields the deleted rows.
+`DeleteFrom` targets a table, `UsingTable` adds a PostgreSQL `DELETE ... USING`
+table, `Where`/`And`/`Or` scopes the deletion, and `Returning` / `Returning1..6`
+yields deleted rows:
 
 ```go
-result, err := gooq.DeleteFrom(db.Review).
-    Where(db.Review.Rating.LT(int64(2))).
-    Execute(ctx, conn)
+deleted, err := gooq.DeleteFrom(db.Review).
+	Where(db.Review.Rating.LT(int64(2))).
+	Returning1(db.Review.Id).
+	Fetch(ctx, qdb)
 ```
 
-```sql
-DELETE FROM "review" WHERE "review"."rating" < $1
-```
+## Batch execution and chunked bulk inserts
 
-`DELETE ... USING` references another table in the predicate. The method is
-`UsingTable`; note that `Using` selects the dialect and is unrelated. The `USING`
-clause is rendered for PostgreSQL only; on SQLite it is omitted, so a portable
-delete should express the relationship with a subquery instead.
+gooq offers three batching helpers:
+
+- `BatchExec(ctx, db, stmts...)` — executes heterogeneous statements in order,
+  stopping on the first error.
+- `BatchBind(ctx, db, templateStmt, argSets)` — prepares `templateStmt` once and
+  executes it across every parameter slice in `argSets` (respecting `*gooq.DB`
+  hooks and error translation).
+- `BulkInsert[T](ctx, db, table, cols, items, rowFn, opts...)` — splits large
+  slices into multi-row `INSERT` batches, automatically capping chunk sizes to
+  the dialect's bind-parameter limit (65,535 on PostgreSQL, 32,766 on SQLite) or
+  a caller-supplied `gooq.WithChunkSize(n)`:
 
 ```go
-query := gooq.DeleteFrom(db.Review).
-    UsingTable(db.Book).
-    Where(db.Book.Id.EQField(db.Review.BookId)).
-    And(db.Book.Status.EQ(db.BookStatusOutOfPrint)).
-    Returning(db.Review.Id)
-```
-
-```sql
-DELETE FROM "review" USING "book"
-WHERE "book"."id" = "review"."book_id" AND "book"."status" = $1
-RETURNING "id"
-```
-
-## Batch execution
-
-`BatchExec` renders and executes several statements in order against a single
-`Querier`, stopping at the first error. Pass the executable steps as variadic
-arguments.
-
-```go
-err := gooq.BatchExec(ctx, conn,
-    gooq.InsertInto(db.Author).
-        Columns(db.Author.Name, db.Author.Email).
-        Values("Ada Lovelace", "ada@example.com"),
-    gooq.Update(db.Book).
-        Set(db.Book.InPrint.Set(true)).
-        Where(db.Book.Status.EQ(db.BookStatusInPrint)),
+_, err := gooq.BulkInsert(
+	ctx, qdb, db.Book,
+	[]gooq.AnyField{db.Book.AuthorId, db.Book.Title, db.Book.Price},
+	newBooks,
+	func(b NewBook) []any { return []any{b.AuthorID, b.Title, b.Price} },
+	gooq.WithChunkSize(500),
 )
 ```
 
-`BatchExec` is not transactional on its own. To run the statements atomically,
-wrap the call in `WithTx`; see
-[Fetching and mapping](/gooq/reference/fetching-and-mapping/).
+None of the batch helpers start a transaction automatically; wrap them in
+`qdb.Tx` or `gooq.WithTx` when atomicity is required.

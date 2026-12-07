@@ -44,27 +44,37 @@ func (r *returningClause) clone() *returningClause {
 	}
 }
 
-func renderReturningItem(b *builder, item node) {
-	inner := item
-	if u, ok := item.(interface{ unwrapExpr() node }); ok {
-		inner = u.unwrapExpr()
+func unwrapAllExpr(item node) node {
+	cur := item
+	for cur != nil {
+		u, ok := cur.(exprUnwrapper)
+		if !ok {
+			return cur
+		}
+		next := u.unwrapExpr()
+		if next == cur {
+			return cur
+		}
+		cur = next
 	}
+	return cur
+}
+
+func renderReturningItem(b *builder, item node) {
+	inner := unwrapAllExpr(item)
 	if col, ok := inner.(*columnNode); ok {
 		b.writeIdentifier(col.name)
 		return
 	}
 	if alias, ok := inner.(*aliasNode); ok {
-		if col, ok := alias.inner.(*columnNode); ok {
+		if col, ok := unwrapAllExpr(alias.inner).(*columnNode); ok {
 			b.writeIdentifier(col.name)
 			b.writeString(" AS ")
 			b.writeIdentifier(alias.alias)
 			return
 		}
 	}
-	prev := b.declareAlias
-	b.declareAlias = true
-	item.render(b)
-	b.declareAlias = prev
+	renderProjectionItem(b, item)
 }
 
 func (r *returningClause) render(b *builder) {
@@ -125,6 +135,7 @@ type insertStmt struct {
 	tableSchema   string
 	tableName     string
 	columns       []string
+	colFields     []AnyField
 	rows          *rowNode
 	defaultValues bool
 	source        Subquery
@@ -139,9 +150,21 @@ func (s *insertStmt) clone() *insertStmt {
 	}
 	cp := *s
 	cp.columns = append([]string(nil), s.columns...)
+	cp.colFields = append([]AnyField(nil), s.colFields...)
 	cp.upsert = s.upsert.clone()
 	cp.returning = s.returning.clone()
 	return &cp
+}
+
+func (s *insertStmt) projectionFields() []node {
+	if s == nil || s.returning == nil {
+		return nil
+	}
+	out := make([]node, len(s.returning.fields))
+	for i, f := range s.returning.fields {
+		out[i] = f
+	}
+	return out
 }
 
 func (s *insertStmt) render(b *builder) {
@@ -303,6 +326,7 @@ func (s InsertFinalStep) builder() *insertBuilder {
 func (s InsertFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s InsertFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s InsertFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s InsertFinalStep) boundDialect() Dialect                   { return s.builder().dialect }
 func (s InsertFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }
@@ -323,32 +347,32 @@ func (s InsertReturningStep) Returning(cols ...AnyField) ReturningStep[Record] {
 }
 
 // Returning1 adds a typed 1-column RETURNING clause.
-func (s InsertReturningStep) Returning1[T1 any](f1 Field[T1]) ReturningStep[Record1[T1]] {
+func (s InsertReturningStep) Returning1[T1 any](f1 SelectField[T1]) ReturningStep[Record1[T1]] {
 	return makeReturning1(s.builder().attachReturning, f1)
 }
 
 // Returning2 adds a typed 2-column RETURNING clause.
-func (s InsertReturningStep) Returning2[T1, T2 any](f1 Field[T1], f2 Field[T2]) ReturningStep[Record2[T1, T2]] {
+func (s InsertReturningStep) Returning2[T1, T2 any](f1 SelectField[T1], f2 SelectField[T2]) ReturningStep[Record2[T1, T2]] {
 	return makeReturning2(s.builder().attachReturning, f1, f2)
 }
 
 // Returning3 adds a typed 3-column RETURNING clause.
-func (s InsertReturningStep) Returning3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) ReturningStep[Record3[T1, T2, T3]] {
+func (s InsertReturningStep) Returning3[T1, T2, T3 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3]) ReturningStep[Record3[T1, T2, T3]] {
 	return makeReturning3(s.builder().attachReturning, f1, f2, f3)
 }
 
 // Returning4 adds a typed 4-column RETURNING clause.
-func (s InsertReturningStep) Returning4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
+func (s InsertReturningStep) Returning4[T1, T2, T3, T4 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
 	return makeReturning4(s.builder().attachReturning, f1, f2, f3, f4)
 }
 
 // Returning5 adds a typed 5-column RETURNING clause.
-func (s InsertReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
+func (s InsertReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
 	return makeReturning5(s.builder().attachReturning, f1, f2, f3, f4, f5)
 }
 
 // Returning6 adds a typed 6-column RETURNING clause.
-func (s InsertReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5], f6 Field[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
+func (s InsertReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5], f6 SelectField[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
 	return makeReturning6(s.builder().attachReturning, f1, f2, f3, f4, f5, f6)
 }
 
@@ -488,6 +512,7 @@ func (b *insertBuilder) columns(cols []AnyField) *insertBuilder {
 			return cp
 		}
 		cp.stmt.columns = append(cp.stmt.columns, c.Name())
+		cp.stmt.colFields = append(cp.stmt.colFields, c)
 	}
 	return cp
 }
@@ -500,6 +525,12 @@ func (b *insertBuilder) values(values []any) *insertBuilder {
 	}
 	row := make([]node, len(values))
 	for i, v := range values {
+		if i < len(cp.stmt.colFields) {
+			if fb, ok := cp.stmt.colFields[i].(fieldBinder); ok {
+				row[i] = fb.bindValue(v)
+				continue
+			}
+		}
 		row[i] = bindOf(v)
 	}
 	prevLen := 0

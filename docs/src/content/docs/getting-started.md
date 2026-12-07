@@ -8,7 +8,7 @@ running a first query end to end.
 
 ## Requirements
 
-- Go 1.22 or newer.
+- Go 1.27 or newer.
 - A database driver of your choice. gooq imports no driver itself, so you
   blank-import the one that matches your database.
 
@@ -36,7 +36,9 @@ import (
 
 gooq executes against the standard `database/sql` types. Any `*sql.DB` or
 `*sql.Tx` satisfies the `gooq.Querier` interface used by the terminal `Fetch`
-and `Execute` methods.
+and `Execute` methods. Wrap `*sql.DB` with `gooq.NewDB` to attach a default
+dialect, execution hooks, schema/table remapping, and nested savepoint
+transactions:
 
 ```go
 conn, err := sql.Open("pgx", "postgres://user:pass@localhost:5432/app?sslmode=disable")
@@ -44,6 +46,8 @@ if err != nil {
 	return err
 }
 defer conn.Close()
+
+qdb := gooq.NewDB(conn, gooq.Postgres())
 ```
 
 ## Generating typed accessors
@@ -107,13 +111,16 @@ func main() {
 
 	for _, row := range rows {
 		// row is a gooq.Record2[string, float64].
-		fmt.Printf("%s costs %.2f\n", row.V1, row.V2)
+		title, price := row.Unpack()
+		fmt.Printf("%s costs %.2f\n", title, price)
 	}
 }
 ```
 
-`Select2` returns rows typed as `gooq.Record2[string, float64]`, so `row.V1`
-is a `string` and `row.V2` is a `float64` without any casting.
+`Select2` returns rows typed as `gooq.Record2[string, float64]`, so `row.V1` /
+`row.V2` (or `row.Unpack()`) give you `string` and `float64` without any
+casting. Struct mapping is also available directly on the query chain via Go
+1.27 generic methods such as `.FetchInto[BookRow](ctx, qdb)`.
 
 ## Inspecting the generated SQL
 

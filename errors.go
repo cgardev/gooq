@@ -86,6 +86,11 @@ var ErrTxUnsupported = errors.New("gooq: underlying Querier does not support Beg
 // is still active.
 var ErrConcurrentSavepoint = errors.New("gooq: concurrent sibling savepoint on the same transaction")
 
+// ErrUnsupportedInlineValue is recorded when Inline or SQLInlined encounters a
+// value that cannot be safely formatted as an inline SQL literal (such as NaN,
+// Inf, a NUL byte, or an unsupported Go type).
+var ErrUnsupportedInlineValue = errors.New("gooq: value cannot be formatted as an inline SQL literal")
+
 // ErrInvalidChunkSize is returned by BulkInsert when a non-positive chunk size
 // is configured.
 var ErrInvalidChunkSize = errors.New("gooq: bulk insert chunk size must be positive")
@@ -113,3 +118,40 @@ var ErrSerializationFailure = errors.New("gooq: serialization failure")
 // ErrDeadlock is returned when the database reports a deadlock (PostgreSQL
 // 40P01).
 var ErrDeadlock = errors.New("gooq: deadlock detected")
+
+// ErrWithinGroupUnsupported is recorded when a WITHIN GROUP ordered-set
+// aggregate is rendered for a dialect that does not support it (SQLite).
+var ErrWithinGroupUnsupported = errors.New("gooq: WITHIN GROUP ordered-set aggregates are not supported by this dialect")
+
+// ErrInvalidFrameBound is recorded when a window frame bound has a negative
+// offset or is an uninitialized zero FrameBound.
+var ErrInvalidFrameBound = errors.New("gooq: window frame bound must be valid and non-negative")
+
+// ErrInvalidWindowName is recorded when a named WINDOW clause or OVER window
+// reference receives an empty window name.
+var ErrInvalidWindowName = errors.New("gooq: window name must not be empty")
+
+// ErrJSONBOpUnsupported is recorded when a PostgreSQL-only JSONB operator
+// (@>, <@, ?, ?|, ?&, ||, -, #>, #>>) is rendered for a dialect that does not
+// support it (SQLite).
+var ErrJSONBOpUnsupported = errors.New("gooq: PostgreSQL JSONB operators are not supported by this dialect")
+
+// ErrArrayUnsupported is recorded when a PostgreSQL array expression or
+// operator is rendered for a dialect that does not support arrays (SQLite).
+var ErrArrayUnsupported = errors.New("gooq: PostgreSQL array expressions are not supported by this dialect")
+
+// ErrNilConverter is recorded when ConvertedField receives a nil Converter.
+var ErrNilConverter = errors.New("gooq: converter must not be nil")
+
+// ErrInvalidSQLType is recorded when CastType receives an empty SQL type name.
+var ErrInvalidSQLType = errors.New("gooq: SQL type name must not be empty")
+
+// ErrDistinctAggUnsupported is recorded when a multi-argument DISTINCT
+// aggregate (such as STRING_AGG(DISTINCT x, delim)) is rendered for a dialect
+// that forbids multi-argument DISTINCT aggregates (SQLite).
+var ErrDistinctAggUnsupported = errors.New("gooq: multi-argument DISTINCT aggregates are not supported by this dialect")
+
+// ErrWindowAggModifierUnsupported is recorded when an aggregate using DISTINCT,
+// intra-aggregate ORDER BY, or WITHIN GROUP is combined with an OVER window
+// clause, which SQL forbids.
+var ErrWindowAggModifierUnsupported = errors.New("gooq: windowed aggregates cannot use DISTINCT, intra-aggregate ORDER BY, or WITHIN GROUP")

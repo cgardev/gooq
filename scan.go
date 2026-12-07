@@ -152,7 +152,7 @@ func wrapScanTarget(dst any) sql.Scanner {
 	case *json.RawMessage, **json.RawMessage, *sql.Null[json.RawMessage], **sql.Null[json.RawMessage]:
 		return &flexibleRawMessageTarget{dst: dst}
 	default:
-		return nil
+		return wrapPGArrayScanTarget(dst)
 	}
 }
 
@@ -184,14 +184,35 @@ func detachRawBytes(dst any) {
 	}
 }
 
-// scanRow runs rows.Scan into dst with SQLite timestamp/JSON flexibility and
-// copies any driver-owned sql.RawBytes buffers so later rows cannot overwrite
-// earlier rows.
+// fieldScanner is optionally implemented by projected fields (such as
+// ConvertedField) that transform a scanned database value into a custom Go type.
+type fieldScanner interface {
+	wrapScanDest(dst any) sql.Scanner
+}
+
+// scanRow runs rows.Scan into dst with SQLite timestamp/JSON flexibility,
+// PostgreSQL array parsing, and copies any driver-owned sql.RawBytes buffers so
+// later rows cannot overwrite earlier rows.
 func scanRow(rows *sql.Rows, dst ...any) error {
+	return scanRowForFields(rows, nil, dst...)
+}
+
+// scanRowForFields runs rows.Scan into dst, giving projected fields implementing
+// fieldScanner first opportunity to wrap their destination target.
+func scanRowForFields(rows *sql.Rows, fields []node, dst ...any) error {
 	scanDst := dst
 	var wrapped []any
 	for i, d := range dst {
-		if wt := wrapScanTarget(d); wt != nil {
+		var wt sql.Scanner
+		if i < len(fields) {
+			if fs, ok := fields[i].(fieldScanner); ok {
+				wt = fs.wrapScanDest(d)
+			}
+		}
+		if wt == nil {
+			wt = wrapScanTarget(d)
+		}
+		if wt != nil {
 			if wrapped == nil {
 				wrapped = make([]any, len(dst))
 				copy(wrapped, dst)

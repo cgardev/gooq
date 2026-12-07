@@ -30,6 +30,17 @@ func (s *deleteStmt) clone() *deleteStmt {
 	return &cp
 }
 
+func (s *deleteStmt) projectionFields() []node {
+	if s == nil || s.returning == nil {
+		return nil
+	}
+	out := make([]node, len(s.returning.fields))
+	for i, f := range s.returning.fields {
+		out[i] = f
+	}
+	return out
+}
+
 func (s *deleteStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
@@ -99,6 +110,7 @@ func (s DeleteFinalStep) builder() *deleteBuilder {
 func (s DeleteFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s DeleteFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s DeleteFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s DeleteFinalStep) boundDialect() Dialect                   { return s.builder().dialect }
 func (s DeleteFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }
@@ -119,32 +131,32 @@ func (s DeleteReturningStep) Returning(cols ...AnyField) ReturningStep[Record] {
 }
 
 // Returning1 adds a typed 1-column RETURNING clause.
-func (s DeleteReturningStep) Returning1[T1 any](f1 Field[T1]) ReturningStep[Record1[T1]] {
+func (s DeleteReturningStep) Returning1[T1 any](f1 SelectField[T1]) ReturningStep[Record1[T1]] {
 	return makeReturning1(s.builder().attachReturning, f1)
 }
 
 // Returning2 adds a typed 2-column RETURNING clause.
-func (s DeleteReturningStep) Returning2[T1, T2 any](f1 Field[T1], f2 Field[T2]) ReturningStep[Record2[T1, T2]] {
+func (s DeleteReturningStep) Returning2[T1, T2 any](f1 SelectField[T1], f2 SelectField[T2]) ReturningStep[Record2[T1, T2]] {
 	return makeReturning2(s.builder().attachReturning, f1, f2)
 }
 
 // Returning3 adds a typed 3-column RETURNING clause.
-func (s DeleteReturningStep) Returning3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) ReturningStep[Record3[T1, T2, T3]] {
+func (s DeleteReturningStep) Returning3[T1, T2, T3 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3]) ReturningStep[Record3[T1, T2, T3]] {
 	return makeReturning3(s.builder().attachReturning, f1, f2, f3)
 }
 
 // Returning4 adds a typed 4-column RETURNING clause.
-func (s DeleteReturningStep) Returning4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
+func (s DeleteReturningStep) Returning4[T1, T2, T3, T4 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
 	return makeReturning4(s.builder().attachReturning, f1, f2, f3, f4)
 }
 
 // Returning5 adds a typed 5-column RETURNING clause.
-func (s DeleteReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
+func (s DeleteReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
 	return makeReturning5(s.builder().attachReturning, f1, f2, f3, f4, f5)
 }
 
 // Returning6 adds a typed 6-column RETURNING clause.
-func (s DeleteReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5], f6 Field[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
+func (s DeleteReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5], f6 SelectField[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
 	return makeReturning6(s.builder().attachReturning, f1, f2, f3, f4, f5, f6)
 }
 

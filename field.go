@@ -1,5 +1,7 @@
 package gooq
 
+import "database/sql"
+
 // AnyField is a type-erased field usable where the element type does not matter:
 // projection column lists, GROUP BY, INSERT column lists, and RETURNING.
 type AnyField interface {
@@ -8,12 +10,20 @@ type AnyField interface {
 	Name() string
 }
 
+// SelectField is a projected SQL column or expression whose scanned Go type is
+// ScanT. Both Field[T] (scanning into T) and NullField[T] (scanning into
+// sql.Null[T]) implement SelectField, allowing Select1..22, Returning1..6,
+// Columns1..8, and Record.Field to infer ScanT directly.
+type SelectField[ScanT any] interface {
+	AnyField
+	selectFieldScanType(ScanT)
+}
+
 // Field is a typed column or expression. Comparison methods take a value of the
 // field's own type T, so the compiler rejects mismatched comparisons. Field is
 // the Go counterpart of jOOQ's Field<T>.
 type Field[T any] interface {
-	node
-	Name() string
+	SelectField[T]
 
 	// Comparisons against a value of the field's type.
 	EQ(v T) Condition
@@ -30,10 +40,22 @@ type Field[T any] interface {
 	InSubquery(sub Subquery) Condition
 	// NotInSubquery renders "x NOT IN (SELECT ...)" against the given subquery.
 	NotInSubquery(sub Subquery) Condition
+	// InTypedSubquery renders "x IN (SELECT ...)" enforcing a single column of
+	// type T at compile time.
+	InTypedSubquery(sub SelectQuery[Record1[T]]) Condition
+	// NotInTypedSubquery renders "x NOT IN (SELECT ...)" enforcing a single
+	// column of type T at compile time.
+	NotInTypedSubquery(sub SelectQuery[Record1[T]]) Condition
 	IsNull() Condition
 	IsNotNull() Condition
+	IsDistinctFrom(v T) Condition
+	IsNotDistinctFrom(v T) Condition
+	IsDistinctFromField(other Field[T]) Condition
+	IsNotDistinctFromField(other Field[T]) Condition
 	Between(lo, hi T) Condition
 	NotBetween(lo, hi T) Condition
+	BetweenField(lo, hi Field[T]) Condition
+	NotBetweenField(lo, hi Field[T]) Condition
 
 	// Field-to-field comparisons. Each compares this field against another
 	// field or expression, rendering the right operand as an identifier or
@@ -65,9 +87,10 @@ type field[T any] struct {
 	name string
 }
 
-func (f field[T]) render(b *builder) { f.expr.render(b) }
-func (f field[T]) Name() string      { return f.name }
-func (f field[T]) unwrapExpr() node  { return f.expr }
+func (f field[T]) render(b *builder)     { f.expr.render(b) }
+func (f field[T]) Name() string          { return f.name }
+func (f field[T]) unwrapExpr() node      { return f.expr }
+func (f field[T]) selectFieldScanType(T) {}
 
 // scanTargetProvider is implemented by typed fields that can allocate a scan
 // destination of their element type. The dynamic Select uses it to scan each
@@ -79,6 +102,13 @@ type scanTargetProvider interface {
 }
 
 func (f field[T]) scanTarget() any { return new(T) }
+
+func (f field[T]) wrapScanDest(dst any) sql.Scanner {
+	if fs := findFieldScanner(f.expr); fs != nil {
+		return fs.wrapScanDest(dst)
+	}
+	return nil
+}
 
 func (f field[T]) cmp(op string, v T) Condition {
 	return newCondition(&binaryPredicate{left: f.expr, op: op, right: bindOf(v)})
@@ -107,12 +137,36 @@ func (f field[T]) NotInSubquery(sub Subquery) Condition {
 	return newCondition(&inSubqueryPredicate{operand: f.expr, sub: sub, negated: true})
 }
 
+func (f field[T]) InTypedSubquery(sub SelectQuery[Record1[T]]) Condition {
+	return f.InSubquery(sub)
+}
+
+func (f field[T]) NotInTypedSubquery(sub SelectQuery[Record1[T]]) Condition {
+	return f.NotInSubquery(sub)
+}
+
 func (f field[T]) IsNull() Condition {
 	return newCondition(&nullPredicate{operand: f.expr})
 }
 
 func (f field[T]) IsNotNull() Condition {
 	return newCondition(&nullPredicate{operand: f.expr, negated: true})
+}
+
+func (f field[T]) IsDistinctFrom(v T) Condition {
+	return f.cmp("IS DISTINCT FROM", v)
+}
+
+func (f field[T]) IsNotDistinctFrom(v T) Condition {
+	return f.cmp("IS NOT DISTINCT FROM", v)
+}
+
+func (f field[T]) IsDistinctFromField(other Field[T]) Condition {
+	return f.cmpField("IS DISTINCT FROM", other)
+}
+
+func (f field[T]) IsNotDistinctFromField(other Field[T]) Condition {
+	return f.cmpField("IS NOT DISTINCT FROM", other)
 }
 
 func (f field[T]) Between(lo, hi T) Condition {
@@ -123,10 +177,27 @@ func (f field[T]) NotBetween(lo, hi T) Condition {
 	return newCondition(&betweenPredicate{operand: f.expr, lo: bindOf(lo), hi: bindOf(hi), negated: true})
 }
 
+func (f field[T]) BetweenField(lo, hi Field[T]) Condition {
+	if isNilNode(lo) || isNilNode(hi) {
+		return newCondition(&errNode{err: ErrNilOperand})
+	}
+	return newCondition(&betweenPredicate{operand: f.expr, lo: exprOf(lo), hi: exprOf(hi)})
+}
+
+func (f field[T]) NotBetweenField(lo, hi Field[T]) Condition {
+	if isNilNode(lo) || isNilNode(hi) {
+		return newCondition(&errNode{err: ErrNilOperand})
+	}
+	return newCondition(&betweenPredicate{operand: f.expr, lo: exprOf(lo), hi: exprOf(hi), negated: true})
+}
+
 // cmpField builds a comparison predicate whose right operand is another field's
 // expression node, so the rendered SQL references the other column or expression
 // directly instead of binding a value.
 func (f field[T]) cmpField(op string, other Field[T]) Condition {
+	if isNilNode(other) {
+		return newCondition(&errNode{err: ErrNilOperand})
+	}
 	return newCondition(&binaryPredicate{left: f.expr, op: op, right: exprOf(other)})
 }
 
