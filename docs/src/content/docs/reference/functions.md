@@ -1,138 +1,109 @@
 ---
 title: Functions, Aggregates, CASE and CAST
-description: Scalar functions, aggregate functions, conditional expressions, and type casts in gooq.
+description: Scalar functions, AggregateField with FILTER and OVER, StringAgg, WithinGroup, searched and simple CASE, and dialect-aware CAST.
 ---
 
-gooq exposes SQL functions as typed free functions that return fields. Because
-they return fields, their results can be projected, aliased, compared, or nested
-inside other expressions.
+gooq exposes SQL functions as typed free functions returning covariant refined
+fields, `AggregateField[T]`, or `Expr[T]`, so results compose directly in
+projections, `WHERE`, `HAVING`, and `ORDER BY`.
 
 ## Scalar functions
 
 ```go
-gooq.Upper(db.Author.Name)   // UPPER("author"."name")
-gooq.Lower(db.Author.Email)  // LOWER("author"."email")
-gooq.Length(db.Book.Title)   // LENGTH("book"."title")
-gooq.Trim(db.Author.Name)    // TRIM("author"."name")
-gooq.Abs(db.Book.Price)      // ABS("book"."price")
-gooq.Round(db.Book.Price)    // ROUND("book"."price")
+gooq.Upper(db.Author.Name)   // StringField: UPPER("author"."name")
+gooq.Lower(db.Author.Email)  // StringField: LOWER("author"."email")
+gooq.Trim(db.Author.Name)    // StringField: TRIM("author"."name")
+gooq.Length(db.Book.Title)   // NumericField[int64]: LENGTH("book"."title")
+gooq.Abs(db.Book.Price)      // NumericField[float64]: ABS("book"."price")
+gooq.Round(db.Book.Price)    // NumericField[float64]: ROUND("book"."price")
 ```
 
-`Upper`, `Lower`, and `Trim` return a `StringField`; `Length` returns a
-`NumericField[int64]`. `Abs` and `Round` are generic over the numeric type, for
-example `gooq.Abs[float64]`; the type parameter is usually inferred from the
-field.
+For any SQL function not covered by a dedicated helper, `Function[T](name, args...)`
+builds a typed call.
 
-For any function not covered by a dedicated helper, `Function[T]` builds a typed
-call:
+## Aggregates, `FilterWhere`, `StringAgg`, and `WithinGroup`
 
-```go
-coalesced := gooq.Function[string]("COALESCE", db.Book.Subtitle, db.Book.Title)
-```
+`Count`, `CountStar`, `CountDistinct`, `Sum`, `Avg`, `Min`, `Max`, and
+`ArrayAgg` all return `AggregateField[T]`, which implements `Field[T]` and adds:
 
-## Aggregate functions
-
-Aggregates are typically paired with `GroupBy`, but they may also appear without
-grouping to aggregate the whole result.
+- `.FilterWhere(cond)` — emits `FILTER (WHERE ...)` (supported on both
+  PostgreSQL and SQLite; chained calls combine with `AND`).
+- `.Over()`, `.OverWindow(spec)`, `.OverName(name)` — turns any aggregate (even
+  filtered ones) into a window expression.
 
 ```go
-gooq.Count(db.Book.Id)               // COUNT("book"."id")
-gooq.CountStar()                     // COUNT(*)
-gooq.CountDistinct(db.Book.AuthorId) // COUNT(DISTINCT "book"."author_id")
-gooq.Sum(db.Book.Price)              // SUM("book"."price")
-gooq.Avg(db.Book.Price)              // AVG("book"."price")
-gooq.Min(db.Book.PageCount)          // MIN("book"."page_count")
-gooq.Max(db.Book.PageCount)          // MAX("book"."page_count")
-```
-
-`Count`, `CountStar`, and `CountDistinct` return `NumericField[int64]`. `Sum` and
-`Avg` are generic over the numeric result type; `Min` and `Max` are generic over
-any type. A grouped report combines several:
-
-```go
-query := gooq.Select4(
-    db.Book.AuthorId,
-    gooq.Count(db.Book.Id),
-    gooq.Avg[float64](db.Book.Price),
-    gooq.Max[int64](db.Book.PageCount),
+query := gooq.Select3(
+	db.Book.AuthorId,
+	gooq.CountStar(),
+	gooq.Count(db.Book.Id).FilterWhere(db.Book.Price.GE(30.0)),
 ).
-    From(db.Book).
-    GroupBy(db.Book.AuthorId).
-    Having(gooq.Count(db.Book.Id).GT(int64(1)))
+	From(db.Book).
+	GroupBy(db.Book.AuthorId)
 ```
 
-```sql
-SELECT "book"."author_id", COUNT("book"."id"), AVG("book"."price"), MAX("book"."page_count")
-FROM "book"
-GROUP BY "book"."author_id"
-HAVING COUNT("book"."id") > $1
+`StringAgg(field, delim)` renders `STRING_AGG` on both PostgreSQL and SQLite
+(3.44+) and supports `.Distinct()`, `.OrderBy(...)`, and `.FilterWhere(...)`:
+
+```go
+titles := gooq.StringAgg(db.Book.Title, ", ").
+	OrderBy(db.Book.Title.Asc()).
+	FilterWhere(db.Book.InPrint.EQ(true))
+```
+
+For PostgreSQL ordered-set aggregates (such as `PERCENTILE_CONT`), use
+`WithinGroup[T](fnName, args, orders...)`. Rendering on SQLite returns
+`gooq.ErrWithinGroupUnsupported`:
+
+```go
+median := gooq.WithinGroup[float64](
+	"PERCENTILE_CONT",
+	[]gooq.AnyField{gooq.Val(0.5)},
+	db.Book.Price.Asc(),
+)
 ```
 
 ## Null-handling helpers
 
 ```go
-gooq.Coalesce(db.Book.Subtitle, db.Book.Title) // first arg field, rest values or fields
-gooq.NullIf(db.Book.PageCount, int64(0))       // second arg is a value
-gooq.Greatest(db.Book.PageCount, db.Review.Rating)
-gooq.Least(db.Book.PageCount, int64(0))
+gooq.Coalesce(db.Book.Subtitle, db.Book.Title)
+gooq.NullIf(db.Book.PageCount, int64(0))
+gooq.Greatest(db.Book.Price, 10.0) // GREATEST on PG, scalar MAX on SQLite
+gooq.Least(db.Book.Price, 50.0)    // LEAST on PG, scalar MIN on SQLite
 ```
 
-```sql
-COALESCE("book"."subtitle", "book"."title")
-NULLIF("book"."page_count", $1)
-```
+## CASE expressions (`Case` and `CaseValue`)
 
-All four are generic over the result type `T`, usually inferred from the first
-field argument. `Coalesce`, `Greatest`, and `Least` take a leading `Field[T]`
-followed by further operands that may be values (which bind) or fields (which
-render as identifiers). `NullIf` takes a field and a value of type `T`.
-
-## CASE expressions
-
-`Case[T]` opens a builder. Add `When(condition, value)` branches (or
-`WhenField(condition, field)` to return a column), an optional `Else(value)`, and
-always finish with `End`, which yields the typed `Field[T]`. `When`, `WhenField`,
-and `Else` each return the builder; only `End` returns a field.
+Use `Case[T]()` for searched `CASE WHEN <cond> THEN <val> ... END`, or
+`CaseValue[K, T](subject)` for simple `CASE <subject> WHEN <key> THEN <val> ... END`:
 
 ```go
-bucket := gooq.Case[string]().
-    When(db.Book.Price.LT(10.0), "budget").
-    When(db.Book.Price.LT(30.0), "standard").
-    Else("premium").
-    End()
+// Searched CASE
+band := gooq.Case[string]().
+	When(db.Book.Price.LT(10.0), "budget").
+	When(db.Book.Price.LT(30.0), "standard").
+	Else("premium").
+	End()
 
-query := gooq.Select2(db.Book.Title, bucket.As("price_band")).
-    From(db.Book)
+// Simple CASE
+label := gooq.CaseValue[db.BookStatus, string](db.Book.Status).
+	When(db.BookStatusInPrint, "available").
+	When(db.BookStatusDraft, "draft").
+	Else("archived").
+	End()
 ```
 
-```sql
-SELECT "book"."title",
-       CASE WHEN "book"."price" < $1 THEN $2
-            WHEN "book"."price" < $3 THEN $4
-            ELSE $5 END AS "price_band"
-FROM "book"
-```
+Both builders are copy-on-write and also support `WhenField` and `ElseField`.
 
-Use `WhenField` when a branch should return the value of another column rather
-than a literal, and omit `Else` when no default is needed (a CASE with no matching
-branch and no ELSE yields SQL NULL).
+## CAST and `CastType`
 
-## CAST
-
-`Cast[T]` converts a field to a SQL type. The Go type parameter is required and
-the SQL type name is passed as a string.
+Use `Cast[T](field, sqlType)` (or `ExprOf(field).Cast[T](sqlType)`) for an
+explicit SQL type string, or `CastType(field, sqlType)` with a dialect-aware
+`SQLType[T]` descriptor (such as `gooq.SQLInt8`, `gooq.SQLText`, `gooq.SQLFloat8`,
+`gooq.SQLUUID`) so PostgreSQL and SQLite automatically receive their native type
+names:
 
 ```go
-asBigint := gooq.Cast[int64](db.Book.PageCount, "bigint")
-
-query := gooq.Select1(asBigint).
-    From(db.Book)
+wholePrice := gooq.CastType(db.Book.Price, gooq.SQLInt8)
+// PostgreSQL: CAST("book"."price" AS BIGINT)
+// SQLite:     CAST("book"."price" AS INTEGER)
 ```
-
-```sql
-SELECT CAST("book"."page_count" AS bigint) FROM "book"
-```
-
-Choose a SQL type name that the target dialect understands; for example use
-`integer` rather than a PostgreSQL-only type when the query must also run on
-SQLite.

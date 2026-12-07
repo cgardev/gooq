@@ -1,115 +1,97 @@
 ---
 title: Window Functions
-description: Ranking and offset window functions — RowNumber, Rank, DenseRank, Lead, Lag, FirstValue, LastValue, and windowed aggregates — built with the Over/PartitionBy/OrderBy/End builder.
+description: Ranking, offset, and windowed aggregate functions with copy-on-write OverBuilder, typed FrameBounds, reusable WindowSpec, and named SELECT ... WINDOW clauses.
 ---
 
-Window functions compute a value across a set of rows related to the current
-row without collapsing them into a group. In gooq each window function is a
-package-level function that returns a `WindowField[T]`. The `WindowField` is not
-yet a usable column: it must be completed with an `OVER` clause through the
-`Over().PartitionBy(...).OrderBy(...).End()` builder chain, which produces a
-regular `Field[T]`.
+Window functions compute values across a window of rows related to the current
+row without collapsing rows into a `GROUP BY`. In gooq, window functions return
+`WindowField[T]`, and every aggregate (`Count`, `Sum`, `Avg`, `Min`, `Max`,
+`StringAgg`, `ArrayAgg`) returns `AggregateField[T]` which can be windowed
+directly via `.Over()`, `.OverWindow(spec)`, or `.OverName(name)`.
 
-## The OVER builder
+## The copy-on-write `OVER` builder and typed frames
 
-`Over()` begins the `OVER` clause and returns an `OverBuilder[T]`. `PartitionBy`
-and `OrderBy` are both optional, and `End()` closes the clause and yields the
-`Field[T]` that can appear in a projection like any other column.
+`Over()` returns a copy-on-write `*OverBuilder[T]` supporting `PartitionBy`,
+`OrderBy`, raw `Frame`, and typed frame clauses:
+
+- `Rows(start)`, `Range(start)`, `Groups(start)`
+- `RowsBetween(start, end)`, `RangeBetween(start, end)`, `GroupsBetween(start, end)`
+
+Frame endpoints are constructed with `UnboundedPreceding()`, `Preceding(n)`,
+`CurrentRow()`, `Following(n)`, and `UnboundedFollowing()` (negative offsets
+record `gooq.ErrInvalidFrameBound`):
 
 ```go
-rn := gooq.RowNumber().
+runningTotal := gooq.Sum(db.Book.Price).
+	FilterWhere(db.Book.InPrint.EQ(true)).
 	Over().
 	PartitionBy(db.Book.AuthorId).
-	OrderBy(db.Book.Price.Desc()).
+	OrderBy(db.Book.PublishedAt.Asc()).
+	RowsBetween(gooq.UnboundedPreceding(), gooq.CurrentRow()).
 	End()
+```
 
-rows, err := gooq.
-	Select2(db.Book.Title, rn.As("rn")).
+```sql
+SUM("book"."price") FILTER (WHERE "book"."in_print" = $1)
+OVER (
+  PARTITION BY "book"."author_id"
+  ORDER BY "book"."published_at" ASC
+  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+)
+```
+
+## Reusable `WindowSpec` and named `SELECT ... WINDOW`
+
+Define a reusable `WindowSpec` with `gooq.NewWindow()` and attach it inline with
+`.OverWindow(spec)` or declare it once on the query with `.Window(name, spec)`
+and reference it via `.OverName(name)`:
+
+```go
+byAuthor := gooq.NewWindow().
+	PartitionBy(db.Book.AuthorId).
+	OrderBy(db.Book.Price.Desc()).
+	RowsBetween(gooq.UnboundedPreceding(), gooq.CurrentRow())
+
+rows, err := gooq.Select3(
+	db.Book.Title,
+	gooq.RowNumber().OverName("w").As("rn"),
+	gooq.Sum(db.Book.Price).OverName("w").As("running_total"),
+).
 	From(db.Book).
-	Fetch(ctx, conn)
-```
-
-The window field is aliased with `As` and placed in the projection, so the
-result is a `Record2[string, int64]` whose `.F2` holds the row number:
-
-```sql
-SELECT "title", ROW_NUMBER() OVER (PARTITION BY "author_id" ORDER BY "price" DESC) AS "rn" FROM "book"
-```
-
-`PartitionBy` accepts any number of columns, and `OrderBy` accepts the same
-`OrderField` terms as a top-level `OrderBy`, so `Asc`, `Desc`, `NullsFirst`, and
-`NullsLast` all apply inside the window. Both clauses may be omitted: a bare
-`Over().End()` produces an empty `OVER ()` that ranks or aggregates across the
-entire result set.
-
-## Ranking functions
-
-`RowNumber`, `Rank`, and `DenseRank` assign an ordinal to each row within its
-partition. All three return `WindowField[int64]`.
-
-```go
-rank := gooq.Rank().
-	Over().
-	PartitionBy(db.Book.AuthorId).
-	OrderBy(db.Book.Price.Desc()).
-	End()
-```
-
-`RowNumber` numbers rows sequentially starting at one. `Rank` assigns the same
-rank to ties and leaves gaps afterward, while `DenseRank` assigns the same rank
-to ties without leaving gaps.
-
-## Offset functions
-
-`Lead` and `Lag` read a value from a row at a fixed offset from the current row
-within the window, which is useful for period-over-period comparisons.
-`FirstValue` and `LastValue` read the value from the first or last row of the
-window frame. All four are generic and preserve the source field type, returning
-`WindowField[T]`.
-
-```go
-previousPrice := gooq.Lag(db.Book.Price).
-	Over().
-	PartitionBy(db.Book.AuthorId).
-	OrderBy(db.Book.PublishedAt.Asc()).
-	End()
+	Window("w", byAuthor).
+	OrderBy(db.Book.AuthorId.Asc(), db.Book.Price.Desc()).
+	Fetch(ctx, qdb)
 ```
 
 ```sql
-LAG("price") OVER (PARTITION BY "author_id" ORDER BY "published_at" ASC)
+SELECT "book"."title",
+       ROW_NUMBER() OVER "w" AS "rn",
+       SUM("book"."price") OVER "w" AS "running_total"
+FROM "book"
+WINDOW "w" AS (
+  PARTITION BY "book"."author_id"
+  ORDER BY "book"."price" DESC
+  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+)
+ORDER BY "book"."author_id" ASC, "book"."price" DESC
 ```
 
-## Windowed aggregates
-
-`SumOver`, `AvgOver`, and `CountOver` apply an aggregate over the window rather
-than collapsing rows into a `GROUP BY`. `SumOver` preserves the field type,
-`AvgOver` returns `WindowField[float64]`, and `CountOver` returns
-`WindowField[int64]`.
-
-```go
-runningTotal := gooq.SumOver(db.Book.Price).
-	Over().
-	PartitionBy(db.Book.AuthorId).
-	OrderBy(db.Book.PublishedAt.Asc()).
-	End()
-```
-
-## Reference
+## Ranking, distribution, and offset functions
 
 | Function | SQL | Returns |
 | --- | --- | --- |
 | `RowNumber()` | `ROW_NUMBER()` | `WindowField[int64]` |
 | `Rank()` | `RANK()` | `WindowField[int64]` |
 | `DenseRank()` | `DENSE_RANK()` | `WindowField[int64]` |
-| `Lead(f)` | `LEAD(f)` | `WindowField[T]` |
-| `Lag(f)` | `LAG(f)` | `WindowField[T]` |
-| `FirstValue(f)` | `FIRST_VALUE(f)` | `WindowField[T]` |
-| `LastValue(f)` | `LAST_VALUE(f)` | `WindowField[T]` |
-| `SumOver(f)` | `SUM(f) OVER (...)` | `WindowField[T]` |
-| `AvgOver(f)` | `AVG(f) OVER (...)` | `WindowField[float64]` |
-| `CountOver(f)` | `COUNT(f) OVER (...)` | `WindowField[int64]` |
+| `Ntile(buckets)` | `NTILE($1)` | `WindowField[int64]` |
+| `PercentRank()` | `PERCENT_RANK()` | `WindowField[float64]` |
+| `CumeDist()` | `CUME_DIST()` | `WindowField[float64]` |
+| `Lead(f)` / `LeadWith(f, offset, def)` | `LEAD(f[, offset, def])` | `WindowField[T]` |
+| `Lag(f)` / `LagWith(f, offset, def)` | `LAG(f[, offset, def])` | `WindowField[T]` |
+| `FirstValue(f)` / `LastValue(f)` | `FIRST_VALUE(f)` / `LAST_VALUE(f)` | `WindowField[T]` |
+| `NthValue(f, n)` | `NTH_VALUE(f, $1)` | `WindowField[T]` |
+| `Sum(f).Over()` / `SumOver(f)` | `SUM(f) OVER (...)` | `Field[T]` |
+| `Avg(f).Over()` / `AvgOver(f)` | `AVG(f) OVER (...)` | `Field[float64]` |
+| `Count(f).Over()` / `CountOver(f)` | `COUNT(f) OVER (...)` | `Field[int64]` |
 
-Window functions render identically for the PostgreSQL and SQLite dialects;
-both support the `OVER` clause natively. See the
-[Dialects reference](/gooq/reference/dialects/) for the differences that do
-apply between the two.
+All of these work identically on both PostgreSQL and SQLite.

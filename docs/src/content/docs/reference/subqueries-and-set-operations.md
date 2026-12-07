@@ -1,110 +1,84 @@
 ---
 title: Subqueries and Set Operations
-description: EXISTS, IN subqueries, scalar subqueries, and UNION, INTERSECT, and EXCEPT in gooq.
+description: EXISTS, typed IN subqueries, TypedScalarSubquery, and UNION, INTERSECT, and EXCEPT (including ALL variants) in gooq.
 ---
 
-gooq lets a `SELECT` appear inside another query as a predicate, a value, or as
-one side of a set operation. A select builder satisfies the `gooq.Subquery`
-interface directly, so it can be passed straight to `Exists`, `InSubquery`, and
-`ScalarSubquery` without any conversion call.
+gooq lets a `SELECT` appear inside another query as a predicate, a typed scalar
+value, or one arm of a compound set operation. Every `Select*Step[R]` satisfies
+both `SelectQuery[R]` and `Subquery`.
 
 ## EXISTS and NOT EXISTS
 
-`Exists` and `NotExists` wrap a subquery as a condition. Correlate the subquery
-to the outer query through its `Where` clause.
+`Exists` and `NotExists` wrap a subquery as a `Condition`:
 
 ```go
 sub := gooq.Select1(db.Review.Id).
-    From(db.Review).
-    Where(db.Review.BookId.EQField(db.Book.Id))
+	From(db.Review).
+	Where(db.Review.BookId.EQField(db.Book.Id))
 
 query := gooq.Select1(db.Book.Title).
-    From(db.Book).
-    Where(gooq.Exists(sub))
+	From(db.Book).
+	Where(gooq.Exists(sub))
 ```
 
-```sql
-SELECT "book"."title"
-FROM "book"
-WHERE EXISTS (SELECT "review"."id" FROM "review" WHERE "review"."book_id" = "book"."id")
-```
+## IN subqueries (`InTypedSubquery` and `InSubquery`)
 
-`NotExists` produces `NOT EXISTS (...)`, for example to find books without any
-reviews.
-
-## IN subqueries
-
-`InSubquery` and `NotInSubquery` compare a field against the single-column result
-of a subquery.
+Prefer `InTypedSubquery` / `NotInTypedSubquery` when comparing against a
+single-column typed query `SelectQuery[Record1[T]]`, so the compiler enforces
+that the subquery column type matches the outer field:
 
 ```go
 prolific := gooq.Select1(db.Book.AuthorId).
-    From(db.Book).
-    GroupBy(db.Book.AuthorId).
-    Having(gooq.Count(db.Book.Id).GT(int64(5)))
+	From(db.Book).
+	GroupBy(db.Book.AuthorId).
+	Having(gooq.Count(db.Book.Id).GT(int64(5)))
 
 query := gooq.Select2(db.Author.Id, db.Author.Name).
-    From(db.Author).
-    Where(db.Author.Id.InSubquery(prolific))
+	From(db.Author).
+	Where(db.Author.Id.InTypedSubquery(prolific))
 ```
 
-```sql
-SELECT "author"."id", "author"."name"
-FROM "author"
-WHERE "author"."id" IN (
-    SELECT "book"."author_id" FROM "book" GROUP BY "book"."author_id" HAVING COUNT("book"."id") > $1
-)
-```
+Untyped `InSubquery` / `NotInSubquery` remain available for dynamic subqueries.
 
-## Scalar subqueries
+## Scalar subqueries (`TypedScalarSubquery` and `ScalarSubquery`)
 
-`ScalarSubquery[T]` turns a single-row, single-column subquery into a typed
-field. The type parameter is the column type of the subquery result.
+`TypedScalarSubquery(sub)` infers the result type `T` directly from a
+`SelectQuery[Record1[T]]` and returns an `Expr[T]`:
 
 ```go
-sub := gooq.Select1(gooq.Max[int64](db.Book.PageCount)).
-    From(db.Book)
+maxPrice := gooq.TypedScalarSubquery(
+	gooq.Select1(gooq.Max(db.Book.Price)).From(db.Book),
+)
 
-query := gooq.Select2(
-    db.Book.Title,
-    gooq.ScalarSubquery[int64](sub).As("max_pages"),
-).
-    From(db.Book)
+query := gooq.Select2(db.Book.Title, maxPrice.As("max_price")).
+	From(db.Book)
 ```
 
-```sql
-SELECT "book"."title", (SELECT MAX("book"."page_count") FROM "book") AS "max_pages"
-FROM "book"
-```
-
-A scalar subquery is an ordinary field, so it can also appear in a `Where` clause
-or anywhere else a `Field[T]` is accepted.
+`ScalarSubquery[T](sub)` remains available for dynamic `Subquery` values.
 
 ## Set operations
 
-`Union`, `UnionAll`, `Intersect`, and `Except` combine two complete `SELECT`
-statements. Both sides must project the same number and types of columns, and the
-combined result preserves that row type `R`. Apply the operation to a final
-select step, passing the other query.
+`Union`, `UnionAll`, `Intersect`, `IntersectAll`, `Except`, and `ExceptAll`
+combine two `SelectQuery[R]` queries of matching row type `R`:
 
 ```go
 drafts := gooq.Select1(db.Book.Title).
-    From(db.Book).
-    Where(db.Book.Status.EQ(db.BookStatusDraft))
+	From(db.Book).
+	Where(db.Book.Status.EQ(db.BookStatusDraft))
 
 published := gooq.Select1(db.Book.Title).
-    From(db.Book).
-    Where(db.Book.Status.EQ(db.BookStatusInPrint))
+	From(db.Book).
+	Where(db.Book.Status.EQ(db.BookStatusInPrint))
 
-combined := drafts.Union(published)
+combined := drafts.Union(published).
+	OrderBy(db.Book.Title.Asc()).
+	Limit(20)
 ```
 
-```sql
-SELECT "book"."title" FROM "book" WHERE "book"."status" = $1
-UNION
-SELECT "book"."title" FROM "book" WHERE "book"."status" = $2
-```
-
-`UnionAll` keeps duplicate rows, `Intersect` keeps rows present in both sides, and
-`Except` keeps rows in the first side that are absent from the second. The
-combined query exposes the usual terminal methods such as `Fetch` and `SQLFor`.
+- `IntersectAll` and `ExceptAll` render natively on PostgreSQL and return
+  `gooq.ErrSetOpUnsupported` on SQLite.
+- Compound `ORDER BY` terms automatically render unqualified output column
+  names as required by PostgreSQL.
+- Compound queries return `SelectSetOpOrderByStep[R]` /
+  `SelectSetOpLimitStep[R]`, intentionally omitting row-locking methods
+  (`ForUpdate`/`ForShare`) which PostgreSQL rejects on compound queries.
