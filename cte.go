@@ -426,6 +426,13 @@ func (w WithStep) DeleteFrom(t Table) DeleteWhereStep {
 	return wrapDeleteWhere(cp)
 }
 
+func (w WithStep) MergeInto(t Table) MergeUsingStep {
+	s := MergeInto(t)
+	cp := s.builder().clone()
+	cp.stmt.with = cp.stmt.with.prepend(w.with)
+	return wrapMergeUsing(cp)
+}
+
 // DerivedTable wraps a SELECT subquery as a named inline table
 // "(SELECT ...) AS alias" usable in FROM and JOIN clauses.
 type DerivedTable struct {

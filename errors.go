@@ -181,3 +181,21 @@ var ErrWithTiesUnsupported = errors.New("gooq: FETCH FIRST ... WITH TIES is not 
 
 // ErrWithTiesRequiresLimit is recorded when WithTies is used without a LIMIT.
 var ErrWithTiesRequiresLimit = errors.New("gooq: WithTies requires a LIMIT clause")
+
+// ErrTruncateOptionUnsupported is recorded when PostgreSQL-only TRUNCATE options
+// (Cascade, Restrict, RestartIdentity, ContinueIdentity) are rendered for a
+// dialect that does not support TRUNCATE (SQLite).
+var ErrTruncateOptionUnsupported = errors.New("gooq: TRUNCATE options are not supported by this dialect")
+
+// ErrExplainOptionUnsupported is recorded when PostgreSQL-only EXPLAIN options
+// (Analyze, Buffers, Costs, or a non-TEXT Format) are rendered for a dialect
+// that does not support them (SQLite), or when an unrecognized ExplainFormat
+// is supplied.
+var ErrExplainOptionUnsupported = errors.New("gooq: EXPLAIN option is not supported by this dialect")
+
+// ErrMergeUnsupported is recorded when MERGE INTO is rendered for a dialect
+// that does not support it (SQLite).
+var ErrMergeUnsupported = errors.New("gooq: MERGE INTO is not supported by this dialect")
+
+// ErrEmptyMerge is recorded when a MERGE statement has no WHEN clauses.
+var ErrEmptyMerge = errors.New("gooq: MERGE statement requires at least one WHEN clause")
