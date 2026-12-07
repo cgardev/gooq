@@ -350,9 +350,11 @@ func (s SelectLimitStep[R]) Offset(n int64) SelectLimitStep[R] {
 type selectStmt struct {
 	with       *withClause
 	distinct   bool
+	distinctOn []node
 	projection []node
 	from       node
 	joins      []*joinClause
+	semiAnti   []semiAntiJoin
 	where      node
 	groupBy    []node
 	having     node
@@ -371,7 +373,9 @@ func (s *selectStmt) clone() *selectStmt {
 	}
 	cp := *s
 	cp.with = s.with.clone()
+	cp.distinctOn = append([]node(nil), s.distinctOn...)
 	cp.projection = append([]node(nil), s.projection...)
+	cp.semiAnti = append([]semiAntiJoin(nil), s.semiAnti...)
 	cp.groupBy = append([]node(nil), s.groupBy...)
 	if len(s.windows) > 0 {
 		cp.windows = make([]windowDef, len(s.windows))
@@ -384,6 +388,7 @@ func (s *selectStmt) clone() *selectStmt {
 		cp.joins = make([]*joinClause, len(s.joins))
 		for i, j := range s.joins {
 			jc := *j
+			jc.usingCols = append([]string(nil), j.usingCols...)
 			cp.joins[i] = &jc
 		}
 	}
@@ -408,7 +413,15 @@ func (s *selectStmt) render(b *builder) {
 		s.with.render(b)
 	}
 	b.writeString("SELECT ")
-	if s.distinct {
+	if len(s.distinctOn) > 0 {
+		if b.dialect.Name() == "sqlite" {
+			b.setError(ErrDistinctOnUnsupported)
+			return
+		}
+		b.writeString("DISTINCT ON (")
+		renderList(b, s.distinctOn)
+		b.writeString(") ")
+	} else if s.distinct {
 		b.writeString("DISTINCT ")
 	}
 	renderProjectionList(b, s.projection)
@@ -420,9 +433,9 @@ func (s *selectStmt) render(b *builder) {
 	for _, j := range s.joins {
 		j.render(b)
 	}
-	if s.where != nil {
+	if effWhere := s.effectiveWhere(); effWhere != nil {
 		b.writeString(" WHERE ")
-		s.where.render(b)
+		effWhere.render(b)
 	}
 	if len(s.groupBy) > 0 {
 		b.writeString(" GROUP BY ")
@@ -449,24 +462,48 @@ func (s *selectStmt) render(b *builder) {
 
 // joinClause is a single JOIN node.
 type joinClause struct {
-	kind string
-	tbl  node
-	on   node
+	kind      string
+	tbl       node
+	on        node
+	usingCols []string
+	noCond    bool
+	lateral   bool
 }
 
 func (j *joinClause) render(b *builder) {
+	if j.lateral && b.dialect.Name() == "sqlite" {
+		b.setError(ErrLateralUnsupported)
+		return
+	}
 	if isNilNode(j.tbl) {
 		b.setError(ErrNilTable)
+		return
+	}
+	b.writeString(" ")
+	b.writeString(j.kind)
+	b.writeString(" ")
+	if j.lateral {
+		b.writeString("LATERAL ")
+	}
+	j.tbl.render(b)
+	if j.noCond {
+		return
+	}
+	if len(j.usingCols) > 0 {
+		b.writeString(" USING (")
+		for i, col := range j.usingCols {
+			if i > 0 {
+				b.writeString(", ")
+			}
+			b.writeIdentifier(col)
+		}
+		b.writeString(")")
 		return
 	}
 	if isNilNode(j.on) {
 		b.setError(ErrNilOperand)
 		return
 	}
-	b.writeString(" ")
-	b.writeString(j.kind)
-	b.writeString(" ")
-	j.tbl.render(b)
 	b.writeString(" ON ")
 	j.on.render(b)
 }

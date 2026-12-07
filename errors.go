@@ -162,3 +162,15 @@ var ErrInvalidAlias = errors.New("gooq: alias or CTE name must not be empty")
 
 // ErrEmptyWith is recorded when a WITH clause is built with no CTEs.
 var ErrEmptyWith = errors.New("gooq: WITH clause requires at least one CTE")
+
+// ErrLateralUnsupported is recorded when a LATERAL join is rendered for a
+// dialect that does not support it (SQLite).
+var ErrLateralUnsupported = errors.New("gooq: LATERAL joins are not supported by this dialect")
+
+// ErrDistinctOnUnsupported is recorded when SELECT DISTINCT ON is rendered for
+// a dialect that does not support it (SQLite).
+var ErrDistinctOnUnsupported = errors.New("gooq: SELECT DISTINCT ON is not supported by this dialect")
+
+// ErrInvalidForeignKey is recorded when OnKey receives empty or mismatched
+// ForeignKeyMeta.
+var ErrInvalidForeignKey = errors.New("gooq: foreign key metadata must have non-empty matching columns and RefTable")
