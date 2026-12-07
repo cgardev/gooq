@@ -155,3 +155,10 @@ var ErrDistinctAggUnsupported = errors.New("gooq: multi-argument DISTINCT aggreg
 // intra-aggregate ORDER BY, or WITHIN GROUP is combined with an OVER window
 // clause, which SQL forbids.
 var ErrWindowAggModifierUnsupported = errors.New("gooq: windowed aggregates cannot use DISTINCT, intra-aggregate ORDER BY, or WITHIN GROUP")
+
+// ErrInvalidAlias is recorded when a CTE name, derived table alias, or column
+// alias required by SQL grammar is empty.
+var ErrInvalidAlias = errors.New("gooq: alias or CTE name must not be empty")
+
+// ErrEmptyWith is recorded when a WITH clause is built with no CTEs.
+var ErrEmptyWith = errors.New("gooq: WITH clause requires at least one CTE")

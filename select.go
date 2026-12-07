@@ -348,6 +348,7 @@ func (s SelectLimitStep[R]) Offset(n int64) SelectLimitStep[R] {
 
 // selectStmt is the SELECT abstract syntax tree node.
 type selectStmt struct {
+	with       *withClause
 	distinct   bool
 	projection []node
 	from       node
@@ -369,6 +370,7 @@ func (s *selectStmt) clone() *selectStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
 	cp.projection = append([]node(nil), s.projection...)
 	cp.groupBy = append([]node(nil), s.groupBy...)
 	if len(s.windows) > 0 {
@@ -401,6 +403,9 @@ func (s *selectStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
 		return
+	}
+	if s.with != nil {
+		s.with.render(b)
 	}
 	b.writeString("SELECT ")
 	if s.distinct {

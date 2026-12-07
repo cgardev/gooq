@@ -12,6 +12,7 @@ var ErrUsingUnsupported = errors.New("gooq: DELETE ... USING is not supported by
 
 // deleteStmt is the DELETE abstract syntax tree node.
 type deleteStmt struct {
+	with        *withClause
 	tableSchema string
 	tableName   string
 	usingSchema string
@@ -26,6 +27,7 @@ func (s *deleteStmt) clone() *deleteStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
 	cp.returning = s.returning.clone()
 	return &cp
 }
@@ -45,6 +47,9 @@ func (s *deleteStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
 		return
+	}
+	if s.with != nil {
+		s.with.render(b)
 	}
 	b.writeString("DELETE FROM ")
 	b.writeTableRef(s.tableSchema, s.tableName)

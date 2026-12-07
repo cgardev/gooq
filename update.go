@@ -7,6 +7,7 @@ import (
 
 // updateStmt is the UPDATE abstract syntax tree node.
 type updateStmt struct {
+	with        *withClause
 	tableSchema string
 	tableName   string
 	assignments []node
@@ -22,6 +23,7 @@ func (s *updateStmt) clone() *updateStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
 	cp.assignments = append([]node(nil), s.assignments...)
 	cp.returning = s.returning.clone()
 	return &cp
@@ -46,6 +48,9 @@ func (s *updateStmt) render(b *builder) {
 	if len(s.assignments) == 0 {
 		b.setError(ErrInvalidAssignment)
 		return
+	}
+	if s.with != nil {
+		s.with.render(b)
 	}
 	b.writeString("UPDATE ")
 	b.writeTableRef(s.tableSchema, s.tableName)

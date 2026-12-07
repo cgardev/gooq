@@ -132,6 +132,7 @@ func (r *rowNode) toSlice() [][]node {
 
 // insertStmt is the INSERT abstract syntax tree node.
 type insertStmt struct {
+	with          *withClause
 	tableSchema   string
 	tableName     string
 	columns       []string
@@ -149,6 +150,7 @@ func (s *insertStmt) clone() *insertStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
 	cp.columns = append([]string(nil), s.columns...)
 	cp.colFields = append([]AnyField(nil), s.colFields...)
 	cp.upsert = s.upsert.clone()
@@ -171,6 +173,9 @@ func (s *insertStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
 		return
+	}
+	if s.with != nil {
+		s.with.render(b)
 	}
 	b.writeString("INSERT INTO ")
 	b.writeTableRef(s.tableSchema, s.tableName)

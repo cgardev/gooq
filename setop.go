@@ -3,6 +3,7 @@ package gooq
 // setOpStmt renders "left OP right" for a set operation, followed by any
 // compound-level ORDER BY, LIMIT, or OFFSET clauses.
 type setOpStmt struct {
+	with    *withClause
 	op      string
 	left    node
 	right   node
@@ -17,6 +18,7 @@ func (s *setOpStmt) clone() *setOpStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
 	cp.orderBy = append([]node(nil), s.orderBy...)
 	return &cp
 }
@@ -24,7 +26,7 @@ func (s *setOpStmt) clone() *setOpStmt {
 func setOpArmNeedsWrap(arm node) bool {
 	switch a := arm.(type) {
 	case *selectStmt:
-		return len(a.orderBy) > 0 || a.limit != nil || a.offset != nil || a.lockMode != ""
+		return a.with != nil || len(a.orderBy) > 0 || a.limit != nil || a.offset != nil || a.lockMode != ""
 	case *setOpStmt:
 		return true
 	default:
@@ -40,6 +42,9 @@ func (s *setOpStmt) render(b *builder) {
 	if (s.op == "INTERSECT ALL" || s.op == "EXCEPT ALL") && !b.dialect.supportsSetOpAll() {
 		b.setError(ErrSetOpUnsupported)
 		return
+	}
+	if s.with != nil {
+		s.with.render(b)
 	}
 	b.dialect.renderSetOpArm(b, s.left, setOpArmNeedsWrap(s.left))
 	b.writeString(" ")
