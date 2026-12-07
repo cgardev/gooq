@@ -110,8 +110,28 @@ func (f field[T]) wrapScanDest(dst any) sql.Scanner {
 	return nil
 }
 
+func (f field[T]) bindValue(v any) node {
+	if fb := findFieldBinder(f.expr); fb != nil {
+		return fb.bindValue(v)
+	}
+	return bindOf(v)
+}
+
+func bindsWithField[T any](expr node, vs []T) []node {
+	fb := findFieldBinder(expr)
+	out := make([]node, len(vs))
+	for i, v := range vs {
+		if fb != nil {
+			out[i] = fb.bindValue(v)
+		} else {
+			out[i] = bindOf(v)
+		}
+	}
+	return out
+}
+
 func (f field[T]) cmp(op string, v T) Condition {
-	return newCondition(&binaryPredicate{left: f.expr, op: op, right: bindOf(v)})
+	return newCondition(&binaryPredicate{left: f.expr, op: op, right: f.bindValue(v)})
 }
 
 func (f field[T]) EQ(v T) Condition { return f.cmp("=", v) }
@@ -122,11 +142,11 @@ func (f field[T]) GE(v T) Condition { return f.cmp(">=", v) }
 func (f field[T]) LE(v T) Condition { return f.cmp("<=", v) }
 
 func (f field[T]) In(vs ...T) Condition {
-	return newCondition(&inPredicate{operand: f.expr, vals: bindsOf(vs)})
+	return newCondition(&inPredicate{operand: f.expr, vals: bindsWithField(f.expr, vs)})
 }
 
 func (f field[T]) NotIn(vs ...T) Condition {
-	return newCondition(&inPredicate{operand: f.expr, vals: bindsOf(vs), negated: true})
+	return newCondition(&inPredicate{operand: f.expr, vals: bindsWithField(f.expr, vs), negated: true})
 }
 
 func (f field[T]) InSubquery(sub Subquery) Condition {
@@ -170,11 +190,11 @@ func (f field[T]) IsNotDistinctFromField(other Field[T]) Condition {
 }
 
 func (f field[T]) Between(lo, hi T) Condition {
-	return newCondition(&betweenPredicate{operand: f.expr, lo: bindOf(lo), hi: bindOf(hi)})
+	return newCondition(&betweenPredicate{operand: f.expr, lo: f.bindValue(lo), hi: f.bindValue(hi)})
 }
 
 func (f field[T]) NotBetween(lo, hi T) Condition {
-	return newCondition(&betweenPredicate{operand: f.expr, lo: bindOf(lo), hi: bindOf(hi), negated: true})
+	return newCondition(&betweenPredicate{operand: f.expr, lo: f.bindValue(lo), hi: f.bindValue(hi), negated: true})
 }
 
 func (f field[T]) BetweenField(lo, hi Field[T]) Condition {
@@ -216,7 +236,7 @@ func (f field[T]) Asc() OrderField  { return &orderTerm{expr: f.expr, dir: "ASC"
 func (f field[T]) Desc() OrderField { return &orderTerm{expr: f.expr, dir: "DESC"} }
 
 func (f field[T]) Set(v T) Assignment {
-	return &assignmentNode{column: f.name, val: bindOf(v)}
+	return &assignmentNode{column: f.name, val: f.bindValue(v)}
 }
 
 func (f field[T]) SetField(other Field[T]) Assignment {

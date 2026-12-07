@@ -5,12 +5,25 @@ import (
 	"strings"
 )
 
-// scannedNode attaches a fieldScanner to a re-qualified column node (for
-// example from a CTE or DerivedTable) so ConvertedField and ArrayField scan
-// behavior survives projection through CTEs and derived tables.
+// isNonWritableTable reports whether t is a CTE or DerivedTable, which cannot
+// be used as the physical target of INSERT, UPDATE, DELETE, MERGE, or TRUNCATE.
+func isNonWritableTable(t Table) bool {
+	switch t.(type) {
+	case CTE, *CTE, CTENameStep, *CTENameStep, DerivedTable, *DerivedTable:
+		return true
+	default:
+		return false
+	}
+}
+
+// scannedNode attaches a fieldScanner and/or fieldBinder to a re-qualified
+// column node (for example from a CTE or DerivedTable) so ConvertedField and
+// ArrayField bind and scan behavior survives projection through CTEs and
+// derived tables.
 type scannedNode struct {
 	inner   node
 	scanner fieldScanner
+	binder  fieldBinder
 }
 
 func (n *scannedNode) render(b *builder) { n.inner.render(b) }
@@ -20,11 +33,19 @@ func (n *scannedNode) wrapScanDest(dst any) sql.Scanner {
 	}
 	return n.scanner.wrapScanDest(dst)
 }
+func (n *scannedNode) bindValue(v any) node {
+	if n.binder == nil {
+		return bindOf(v)
+	}
+	return n.binder.bindValue(v)
+}
 
 func qualifiedSubqueryColNode(qualifier, colName string, orig node) node {
 	col := &columnNode{qualifier: qualifier, name: colName, aliased: true}
-	if fs := findFieldScanner(orig); fs != nil {
-		return &scannedNode{inner: col, scanner: fs}
+	fs := findFieldScanner(orig)
+	fb := findFieldBinder(orig)
+	if fs != nil || fb != nil {
+		return &scannedNode{inner: col, scanner: fs, binder: fb}
 	}
 	return col
 }

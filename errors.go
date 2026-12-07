@@ -199,3 +199,11 @@ var ErrMergeUnsupported = errors.New("gooq: MERGE INTO is not supported by this 
 
 // ErrEmptyMerge is recorded when a MERGE statement has no WHEN clauses.
 var ErrEmptyMerge = errors.New("gooq: MERGE statement requires at least one WHEN clause")
+
+// ErrNonWritableTable is recorded when a CTE or DerivedTable is passed as the
+// target of a write statement (INSERT, UPDATE, DELETE, MERGE, or TRUNCATE).
+var ErrNonWritableTable = errors.New("gooq: CTE or derived table cannot be used as a write target")
+
+// ErrWithTiesRequiresOrderBy is recorded when WithTies is used without an
+// ORDER BY clause.
+var ErrWithTiesRequiresOrderBy = errors.New("gooq: WithTies requires an ORDER BY clause")

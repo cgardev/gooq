@@ -464,3 +464,87 @@ func TestMR05_TruncateExplainAndMerge(t *testing.T) {
 		}
 	})
 }
+
+func TestMR05_ReviewRegressionsLive(t *testing.T) {
+	runBoth := func(t *testing.T, ctx context.Context, conn gooq.Querier, d gooq.Dialect) {
+		qdb := gooq.New(conn, d)
+
+		// 1. Leading With hoisted across UnionAll executes cleanly on both PG and SQLite.
+		c := gooq.AsCTE("c", gooq.Select1(db.Book.Id).From(db.Book).Where(db.Book.Id.EQ(bookGo)))
+		unionRows, err := gooq.With(c).
+			Select1(c.Field(db.Book.Id)).From(c).
+			UnionAll(gooq.Select1(c.Field(db.Book.Id)).From(c)).
+			Fetch(ctx, qdb)
+		noError(t, "With UnionAll", err)
+		equal(t, "With UnionAll count", len(unionRows), 2)
+
+		// 2. GroupBy + aggregate Seek executes via HAVING on both PG and SQLite.
+		cnt := gooq.Count(gooq.Star())
+		grpRows, err := gooq.Select2(db.Book.AuthorId, cnt).
+			From(db.Book).
+			GroupBy(db.Book.AuthorId).
+			OrderBy1(gooq.Asc(cnt)).
+			Seek(1).
+			Fetch(ctx, qdb)
+		noError(t, "GroupBy aggregate Seek", err)
+		equal(t, "authors with >1 book", len(grpRows), 1)
+		equal(t, "prolific author", grpRows[0].V1, authorKernighan)
+
+		// 3. Seek across NULL boundary with WithNullsLast does not skip NULL rows.
+		// Seeded books: bookGo has subtitle "An Idiomatic Guide"; bookPractice & bookC have NULL subtitle.
+		nullBoundaryRows, err := gooq.Select2(db.Book.Id, db.Book.Subtitle).
+			From(db.Book).
+			OrderBy1(gooq.Asc(db.Book.Subtitle).WithNullsLast()).
+			Seek(text("An Idiomatic Guide")).
+			Fetch(ctx, qdb)
+		noError(t, "Seek across NULL boundary", err)
+		equal(t, "NULL subtitle books returned after non-NULL cursor", len(nullBoundaryRows), 2)
+
+		// 4. LeftSemiJoin followed by FullJoin preserves unmatched right-hand rows.
+		extra := db.Author.As("extra")
+		sjRows, err := gooq.Select2(gooq.Nullable(db.Book.Id), gooq.Nullable(extra.Id)).
+			From(db.Book).
+			LeftSemiJoin(db.Author).On(db.Author.Id.EQField(db.Book.AuthorId)).
+			FullJoin(extra).On(gooq.False()).
+			Fetch(ctx, qdb)
+		noError(t, "LeftSemiJoin + FullJoin", err)
+		// 3 books (with matching authors) + 2 unmatched extra authors = 5 rows.
+		equal(t, "LeftSemiJoin + FullJoin row count", len(sjRows), 5)
+	}
+
+	t.Run("postgres", func(t *testing.T) {
+		ctx, tx := library(t)
+		runBoth(t, ctx, tx, gooq.Postgres())
+		qdb := gooq.New(tx, gooq.Postgres())
+
+		// 5. DISTINCT ON + Seek on PostgreSQL:
+		// DISTINCT ON (author_id) ordered by author_id ASC, price DESC yields:
+		//   (authorDonovan, 39.99), (authorKernighan, 45.00).
+		// Seeking past (authorDonovan, 39.99) yields only (authorKernighan, 45.00),
+		// and seeking past (authorKernighan, 45.00) must yield 0 rows (NOT (authorKernighan, 29.50)).
+		p1, err := gooq.Select2(db.Book.AuthorId, db.Book.Price).
+			DistinctOn(db.Book.AuthorId).
+			From(db.Book).
+			OrderBy2(gooq.Asc(db.Book.AuthorId), gooq.Desc(db.Book.Price)).
+			Seek(authorDonovan, 39.99).
+			Fetch(ctx, qdb)
+		noError(t, "DistinctOn Seek page 2", err)
+		equal(t, "DistinctOn Seek page 2 len", len(p1), 1)
+		equal(t, "DistinctOn Seek page 2 author", p1[0].V1, authorKernighan)
+		equal(t, "DistinctOn Seek page 2 price", p1[0].V2, 45.00)
+
+		p2, err := gooq.Select2(db.Book.AuthorId, db.Book.Price).
+			DistinctOn(db.Book.AuthorId).
+			From(db.Book).
+			OrderBy2(gooq.Asc(db.Book.AuthorId), gooq.Desc(db.Book.Price)).
+			Seek(authorKernighan, 45.00).
+			Fetch(ctx, qdb)
+		noError(t, "DistinctOn Seek past last", err)
+		equal(t, "DistinctOn Seek must not resurrect lower-priced Kernighan row", len(p2), 0)
+	})
+
+	t.Run("sqlite", func(t *testing.T) {
+		ctx, conn := sqliteLibrary(t)
+		runBoth(t, ctx, conn, gooq.SQLite())
+	})
+}

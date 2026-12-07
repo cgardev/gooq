@@ -63,6 +63,10 @@ type boundDialectProvider interface {
 	boundDialect() Dialect
 }
 
+type dialectExplicitProvider interface {
+	isDialectExplicit() bool
+}
+
 type projectionFieldsProvider interface {
 	projectionFields() []node
 }

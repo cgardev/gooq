@@ -170,7 +170,8 @@ func (s SelectFinalStep[R]) builder() *selectBuilder[R] {
 
 func (s SelectFinalStep[R]) selectCore() *selectBuilder[R] { return s.b }
 
-func (s SelectFinalStep[R]) boundDialect() Dialect { return s.builder().dialect }
+func (s SelectFinalStep[R]) boundDialect() Dialect   { return s.builder().dialect }
+func (s SelectFinalStep[R]) isDialectExplicit() bool { return s.builder().dialectExplicit }
 
 func (s SelectFinalStep[R]) projectionFields() []node    { return s.builder().projectionFields() }
 func (s SelectFinalStep[R]) render(b *builder)           { s.builder().render(b) }
@@ -354,9 +355,8 @@ type selectStmt struct {
 	projection []node
 	from       node
 	joins      []*joinClause
-	semiAnti   []semiAntiJoin
 	where      node
-	seekCond   node
+	seeks      []seekClause
 	groupBy    []node
 	having     node
 	windows    []windowDef
@@ -379,7 +379,15 @@ func (s *selectStmt) clone() *selectStmt {
 	cp.with = s.with.clone()
 	cp.distinctOn = append([]node(nil), s.distinctOn...)
 	cp.projection = append([]node(nil), s.projection...)
-	cp.semiAnti = append([]semiAntiJoin(nil), s.semiAnti...)
+	if len(s.seeks) > 0 {
+		cp.seeks = make([]seekClause, len(s.seeks))
+		for i, sc := range s.seeks {
+			cp.seeks[i] = seekClause{
+				specs:    append([]seekSpec(nil), sc.specs...),
+				backward: sc.backward,
+			}
+		}
+	}
 	cp.groupBy = append([]node(nil), s.groupBy...)
 	if len(s.windows) > 0 {
 		cp.windows = make([]windowDef, len(s.windows))
@@ -404,13 +412,17 @@ func renderQueryTail(b *builder, orderBy []node, limit *int64, limitNode node, o
 		b.writeString(" ORDER BY ")
 		renderList(b, orderBy)
 	}
-	renderPagination(b, limit, limitNode, offset, offsetNode, withTies)
+	renderPagination(b, limit, limitNode, offset, offsetNode, withTies, len(orderBy) > 0)
 	b.dialect.renderLock(b, lockMode, skipLocked)
 }
 
 func (s *selectStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
+		return
+	}
+	if len(s.distinctOn) > 0 && len(s.seeks) > 0 {
+		s.renderDistinctOnSeek(b)
 		return
 	}
 	if s.with != nil {
@@ -430,14 +442,20 @@ func (s *selectStmt) render(b *builder) {
 	}
 	renderProjectionList(b, s.projection)
 
-	if s.from != nil {
-		b.writeString(" FROM ")
-		s.from.render(b)
+	whereSemi := renderFromAndJoins(b, s.from, s.joins)
+
+	seekInHaving := s.seekBelongsInHaving()
+	var effWhere node
+	for _, sa := range whereSemi {
+		effWhere = combineBool(effWhere, "AND", newCondition(sa))
 	}
-	for _, j := range s.joins {
-		j.render(b)
+	if s.where != nil {
+		effWhere = combineBool(effWhere, "AND", newCondition(s.where))
 	}
-	if effWhere := s.effectiveWhere(); effWhere != nil {
+	if !seekInHaving {
+		effWhere = combineSeekClauses(effWhere, s.seeks)
+	}
+	if effWhere != nil {
 		b.writeString(" WHERE ")
 		effWhere.render(b)
 	}
@@ -445,9 +463,13 @@ func (s *selectStmt) render(b *builder) {
 		b.writeString(" GROUP BY ")
 		renderList(b, s.groupBy)
 	}
-	if s.having != nil {
+	effHaving := s.having
+	if seekInHaving {
+		effHaving = combineSeekClauses(effHaving, s.seeks)
+	}
+	if effHaving != nil {
 		b.writeString(" HAVING ")
-		s.having.render(b)
+		effHaving.render(b)
 	}
 	if len(s.windows) > 0 {
 		b.writeString(" WINDOW ")

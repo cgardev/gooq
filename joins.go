@@ -1,49 +1,118 @@
 package gooq
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
-type semiAntiJoin struct {
+const (
+	joinKindSemi = "SEMI"
+	joinKindAnti = "ANTI"
+)
+
+type semiAntiExistsNode struct {
 	tbl  Table
 	cond Condition
 	anti bool
 }
 
-type semiAntiExistsNode struct {
-	join semiAntiJoin
-}
-
 func (n *semiAntiExistsNode) render(b *builder) {
-	if isNilTable(n.join.tbl) {
+	if isNilTable(n.tbl) {
 		b.setError(ErrNilTable)
 		return
 	}
-	if isNilNode(n.join.cond) {
+	if isNilNode(n.cond) {
 		b.setError(ErrNilOperand)
 		return
 	}
-	if n.join.anti {
+	if n.anti {
 		b.writeString("NOT EXISTS (SELECT 1 FROM ")
 	} else {
 		b.writeString("EXISTS (SELECT 1 FROM ")
 	}
-	n.join.tbl.render(b)
+	n.tbl.render(b)
 	b.writeString(" WHERE ")
-	n.join.cond.render(b)
+	n.cond.render(b)
 	b.writeString(")")
 }
 
-func (s *selectStmt) effectiveWhere() node {
+func isSemiAntiJoin(j *joinClause) bool {
+	return j != nil && (j.kind == joinKindSemi || j.kind == joinKindAnti)
+}
+
+func hasRightOrFullJoinAfter(joins []*joinClause, idx int) bool {
+	for i := idx + 1; i < len(joins); i++ {
+		if joins[i].kind == "RIGHT JOIN" || joins[i].kind == "FULL JOIN" {
+			return true
+		}
+	}
+	return false
+}
+
+func renderFromAndJoins(b *builder, from node, joins []*joinClause) (whereSemi []node) {
+	var fromSemi []node
+	sawNormalJoin := false
+	inlineJoins := make([]*joinClause, 0, len(joins))
+
+	for i, j := range joins {
+		if !isSemiAntiJoin(j) {
+			sawNormalJoin = true
+			inlineJoins = append(inlineJoins, j)
+			continue
+		}
+		existsNode := &semiAntiExistsNode{tbl: j.tbl.(Table), cond: newCondition(j.on), anti: j.kind == joinKindAnti}
+		if !hasRightOrFullJoinAfter(joins, i) {
+			whereSemi = append(whereSemi, existsNode)
+			continue
+		}
+		if !sawNormalJoin && from != nil {
+			fromSemi = append(fromSemi, existsNode)
+			continue
+		}
+		inlineJoins = append(inlineJoins, j)
+	}
+
+	if from != nil {
+		b.writeString(" FROM ")
+		if len(fromSemi) > 0 {
+			renderFromWithSemiFilter(b, from, fromSemi)
+		} else {
+			from.render(b)
+		}
+	}
+
+	sjIdx := 0
+	for _, j := range inlineJoins {
+		if isSemiAntiJoin(j) {
+			existsNode := &semiAntiExistsNode{tbl: j.tbl.(Table), cond: newCondition(j.on), anti: j.kind == joinKindAnti}
+			b.writeString(" INNER JOIN (SELECT 1) AS ")
+			b.writeIdentifier("__gooq_sj_" + strconv.Itoa(sjIdx))
+			b.writeString(" ON ")
+			existsNode.render(b)
+			sjIdx++
+			continue
+		}
+		j.render(b)
+	}
+	return whereSemi
+}
+
+func renderFromWithSemiFilter(b *builder, from node, preds []node) {
+	_, info := resolveTableQual(from)
+	alias := info.qualifier
+	if !info.aliased {
+		alias = b.mapQualifier(alias)
+	}
+	b.writeString("(SELECT * FROM ")
+	from.render(b)
+	b.writeString(" WHERE ")
 	var acc node
-	for _, sa := range s.semiAnti {
-		acc = combineBool(acc, "AND", newCondition(&semiAntiExistsNode{join: sa}))
+	for _, p := range preds {
+		acc = combineBool(acc, "AND", newCondition(p))
 	}
-	if s.where != nil {
-		acc = combineBool(acc, "AND", newCondition(s.where))
-	}
-	if s.seekCond != nil {
-		acc = combineBool(acc, "AND", newCondition(s.seekCond))
-	}
-	return acc
+	acc.render(b)
+	b.writeString(") AS ")
+	b.writeIdentifier(alias)
 }
 
 // SelectSemiAntiOnStep requires an ON predicate for LeftSemiJoin or LeftAntiJoin.
@@ -53,8 +122,7 @@ type SelectSemiAntiOnStep[R any] struct {
 	anti bool
 }
 
-// On supplies the correlation predicate for the pending semi or anti join,
-// rendered as EXISTS / NOT EXISTS (SELECT 1 FROM tbl WHERE cond).
+// On supplies the correlation predicate for the pending semi or anti join.
 func (s SelectSemiAntiOnStep[R]) On(c Condition) SelectJoinStep[R] {
 	if s.b == nil {
 		return wrapJoin(nilSelectBuilder[R]())
@@ -68,7 +136,11 @@ func (s SelectSemiAntiOnStep[R]) On(c Condition) SelectJoinStep[R] {
 		cp.recordErr(ErrNilOperand)
 		return wrapJoin(cp)
 	}
-	cp.stmt.semiAnti = append(cp.stmt.semiAnti, semiAntiJoin{tbl: s.tbl, cond: c, anti: s.anti})
+	kind := joinKindSemi
+	if s.anti {
+		kind = joinKindAnti
+	}
+	cp.stmt.joins = append(cp.stmt.joins, &joinClause{kind: kind, tbl: s.tbl, on: c})
 	return wrapJoin(cp)
 }
 
@@ -175,6 +247,9 @@ type tableQualInfo struct {
 }
 
 func resolveTableQual(n node) (tableName string, info tableQualInfo) {
+	if isNilNode(n) {
+		return "", tableQualInfo{}
+	}
 	if t, ok := n.(Table); ok {
 		tableName = t.TableName()
 	}
@@ -194,18 +269,51 @@ func resolveTableQual(n node) (tableName string, info tableQualInfo) {
 	return tableName, info
 }
 
-func findPrevTableByName(prev []node, target string) (tableQualInfo, bool) {
-	for i := len(prev) - 1; i >= 0; i-- {
-		name, info := resolveTableQual(prev[i])
+func findPrevTableByName(prev []node, target string) (tableQualInfo, int) {
+	var found tableQualInfo
+	count := 0
+	for _, p := range prev {
+		name, info := resolveTableQual(p)
 		if name == target {
-			return info, true
+			found = info
+			count++
 		}
 	}
-	return tableQualInfo{}, false
+	return found, count
+}
+
+func resolveOnKeyParties(prev []node, pendingNode node, fk ForeignKeyMeta) (localInfo, refInfo tableQualInfo, ok bool) {
+	pendingName, pendingInfo := resolveTableQual(pendingNode)
+	if pendingName == fk.RefTable {
+		refInfo = pendingInfo
+		if fk.Table != "" {
+			found, count := findPrevTableByName(prev, fk.Table)
+			if count != 1 {
+				return tableQualInfo{}, tableQualInfo{}, false
+			}
+			return found, refInfo, true
+		}
+		if len(prev) != 1 {
+			return tableQualInfo{}, tableQualInfo{}, false
+		}
+		_, localInfo = resolveTableQual(prev[0])
+		return localInfo, refInfo, true
+	}
+	if fk.Table != "" && pendingName != fk.Table {
+		return tableQualInfo{}, tableQualInfo{}, false
+	}
+	found, count := findPrevTableByName(prev, fk.RefTable)
+	if count != 1 {
+		return tableQualInfo{}, tableQualInfo{}, false
+	}
+	return pendingInfo, found, true
 }
 
 func (s *selectBuilder[R]) onKey(fk ForeignKeyMeta) *selectBuilder[R] {
 	cp := s.clone()
+	if cp.stmt.err != nil {
+		return cp
+	}
 	if len(fk.Columns) == 0 || len(fk.Columns) != len(fk.RefColumns) || strings.TrimSpace(fk.RefTable) == "" {
 		cp.recordErr(ErrInvalidForeignKey)
 		return cp
@@ -215,27 +323,23 @@ func (s *selectBuilder[R]) onKey(fk ForeignKeyMeta) *selectBuilder[R] {
 		return cp
 	}
 	pending := cp.stmt.joins[len(cp.stmt.joins)-1]
+	if isNilNode(pending.tbl) {
+		cp.recordErr(ErrNilTable)
+		return cp
+	}
 	prev := make([]node, 0, len(cp.stmt.joins))
-	if cp.stmt.from != nil {
+	if !isNilNode(cp.stmt.from) {
 		prev = append(prev, cp.stmt.from)
 	}
 	for i := 0; i < len(cp.stmt.joins)-1; i++ {
-		prev = append(prev, cp.stmt.joins[i].tbl)
+		if !isSemiAntiJoin(cp.stmt.joins[i]) && !isNilNode(cp.stmt.joins[i].tbl) {
+			prev = append(prev, cp.stmt.joins[i].tbl)
+		}
 	}
-	pendingName, pendingInfo := resolveTableQual(pending.tbl)
-	var localInfo, refInfo tableQualInfo
-	if pendingName == fk.RefTable {
-		refInfo = pendingInfo
-		if len(prev) > 0 {
-			_, localInfo = resolveTableQual(prev[len(prev)-1])
-		}
-	} else {
-		localInfo = pendingInfo
-		if found, ok := findPrevTableByName(prev, fk.RefTable); ok {
-			refInfo = found
-		} else {
-			refInfo = tableQualInfo{qualifier: fk.RefTable}
-		}
+	localInfo, refInfo, ok := resolveOnKeyParties(prev, pending.tbl, fk)
+	if !ok {
+		cp.recordErr(ErrInvalidForeignKey)
+		return cp
 	}
 
 	var cond node

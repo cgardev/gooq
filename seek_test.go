@@ -78,7 +78,7 @@ func TestSeekKeysetPaginationAndParamLimitWithTies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seek mixed err: %v", err)
 	}
-	wantMixed := `SELECT "book"."price", "book"."id" FROM "book" WHERE ("book"."price" < $1 OR ("book"."price" = $2 AND "book"."id" > $3)) ORDER BY "book"."price" DESC NULLS LAST, "book"."id" ASC NULLS FIRST LIMIT 10`
+	wantMixed := `SELECT "book"."price", "book"."id" FROM "book" WHERE (("book"."price" < $1 OR "book"."price" IS NULL) OR ("book"."price" = $2 AND "book"."id" > $3)) ORDER BY "book"."price" DESC NULLS LAST, "book"."id" ASC NULLS FIRST LIMIT 10`
 	if sMixed != wantMixed || len(aMixed) != 3 {
 		t.Fatalf("Seek mixed:\n got: %s (args=%v)\nwant: %s", sMixed, aMixed, wantMixed)
 	}

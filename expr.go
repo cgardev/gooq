@@ -41,6 +41,28 @@ func findFieldScanner(n node) fieldScanner {
 	return nil
 }
 
+func findFieldBinder(n node) fieldBinder {
+	for n != nil {
+		if fb, ok := n.(fieldBinder); ok {
+			return fb
+		}
+		if an, ok := n.(*aliasNode); ok {
+			n = an.inner
+			continue
+		}
+		u, ok := n.(exprUnwrapper)
+		if !ok {
+			return nil
+		}
+		next := u.unwrapExpr()
+		if next == n {
+			return nil
+		}
+		n = next
+	}
+	return nil
+}
+
 func (e Expr[T]) wrapScanDest(dst any) sql.Scanner {
 	if fs := findFieldScanner(e.expr); fs != nil {
 		return fs.wrapScanDest(dst)

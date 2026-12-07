@@ -61,7 +61,7 @@ func (s *setOpStmt) render(b *builder) {
 		renderList(b, s.orderBy)
 		b.unqualifiedCols = prev
 	}
-	renderPagination(b, s.limit, s.limitNode, s.offset, s.offsetNode, s.withTies)
+	renderPagination(b, s.limit, s.limitNode, s.offset, s.offsetNode, s.withTies, len(s.orderBy) > 0)
 }
 
 func (s *selectBuilder[R]) combineSetOp(op string, other SelectQuery[R]) *selectBuilder[R] {
@@ -80,9 +80,19 @@ func (s *selectBuilder[R]) combineSetOp(op string, other SelectQuery[R]) *select
 			dialect: s.dialect,
 		}
 	}
+	leftCopy := s.clone()
+	var hoistedWith *withClause
+	if leftCopy.setOp != nil && leftCopy.setOp.with != nil {
+		hoistedWith = leftCopy.setOp.with
+		leftCopy.setOp.with = nil
+	} else if leftCopy.stmt != nil && leftCopy.stmt.with != nil {
+		hoistedWith = leftCopy.stmt.with
+		leftCopy.stmt.with = nil
+	}
 	combined := &setOpStmt{
+		with:  hoistedWith,
 		op:    op,
-		left:  s.clone().queryNode(),
+		left:  leftCopy.queryNode(),
 		right: right.clone().queryNode(),
 	}
 	return &selectBuilder[R]{

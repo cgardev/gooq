@@ -102,7 +102,8 @@ func (r ReturningStep[R]) SQL() (string, []any, error) {
 	return r.SQLFor(r.dialect)
 }
 
-func (r ReturningStep[R]) boundDialect() Dialect { return r.dialect }
+func (r ReturningStep[R]) boundDialect() Dialect   { return r.dialect }
+func (r ReturningStep[R]) isDialectExplicit() bool { return r.dialectExplicit }
 
 func (r ReturningStep[R]) projectionFields() []node {
 	if p, ok := r.stmt.(projectionFieldsProvider); ok {
@@ -238,23 +239,25 @@ func (r ReturningStep[R]) FetchAs[U any](ctx context.Context, db Querier, mapFn 
 	return fetchAsRows(r.FetchSeq(ctx, db), mapFn)
 }
 
-type returningAttach func(cols []AnyField) (node, Dialect)
+type returningAttach func(cols []AnyField) (node, Dialect, bool)
 
 func makeReturningDynamic(attach returningAttach, cols []AnyField) ReturningStep[Record] {
-	stmt, d := attach(cols)
+	stmt, d, explicit := attach(cols)
 	return ReturningStep[Record]{
-		stmt:    stmt,
-		dialect: d,
-		scan:    recordScannerForFields(cols),
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
+		scan:            recordScannerForFields(cols),
 	}
 }
 
 func makeReturning1[T1 any](attach returningAttach, f1 SelectField[T1]) ReturningStep[Record1[T1]] {
-	stmt, d := attach([]AnyField{f1})
+	stmt, d, explicit := attach([]AnyField{f1})
 	nodes := []node{f1}
 	return ReturningStep[Record1[T1]]{
-		stmt:    stmt,
-		dialect: d,
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
 		scan: func(rows *sql.Rows) (Record1[T1], error) {
 			var r Record1[T1]
 			err := scanRowForFields(rows, nodes, &r.V1)
@@ -264,11 +267,12 @@ func makeReturning1[T1 any](attach returningAttach, f1 SelectField[T1]) Returnin
 }
 
 func makeReturning2[T1, T2 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2]) ReturningStep[Record2[T1, T2]] {
-	stmt, d := attach([]AnyField{f1, f2})
+	stmt, d, explicit := attach([]AnyField{f1, f2})
 	nodes := []node{f1, f2}
 	return ReturningStep[Record2[T1, T2]]{
-		stmt:    stmt,
-		dialect: d,
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
 		scan: func(rows *sql.Rows) (Record2[T1, T2], error) {
 			var r Record2[T1, T2]
 			err := scanRowForFields(rows, nodes, &r.V1, &r.V2)
@@ -278,11 +282,12 @@ func makeReturning2[T1, T2 any](attach returningAttach, f1 SelectField[T1], f2 S
 }
 
 func makeReturning3[T1, T2, T3 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3]) ReturningStep[Record3[T1, T2, T3]] {
-	stmt, d := attach([]AnyField{f1, f2, f3})
+	stmt, d, explicit := attach([]AnyField{f1, f2, f3})
 	nodes := []node{f1, f2, f3}
 	return ReturningStep[Record3[T1, T2, T3]]{
-		stmt:    stmt,
-		dialect: d,
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
 		scan: func(rows *sql.Rows) (Record3[T1, T2, T3], error) {
 			var r Record3[T1, T2, T3]
 			err := scanRowForFields(rows, nodes, &r.V1, &r.V2, &r.V3)
@@ -292,11 +297,12 @@ func makeReturning3[T1, T2, T3 any](attach returningAttach, f1 SelectField[T1], 
 }
 
 func makeReturning4[T1, T2, T3, T4 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
-	stmt, d := attach([]AnyField{f1, f2, f3, f4})
+	stmt, d, explicit := attach([]AnyField{f1, f2, f3, f4})
 	nodes := []node{f1, f2, f3, f4}
 	return ReturningStep[Record4[T1, T2, T3, T4]]{
-		stmt:    stmt,
-		dialect: d,
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
 		scan: func(rows *sql.Rows) (Record4[T1, T2, T3, T4], error) {
 			var r Record4[T1, T2, T3, T4]
 			err := scanRowForFields(rows, nodes, &r.V1, &r.V2, &r.V3, &r.V4)
@@ -306,11 +312,12 @@ func makeReturning4[T1, T2, T3, T4 any](attach returningAttach, f1 SelectField[T
 }
 
 func makeReturning5[T1, T2, T3, T4, T5 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
-	stmt, d := attach([]AnyField{f1, f2, f3, f4, f5})
+	stmt, d, explicit := attach([]AnyField{f1, f2, f3, f4, f5})
 	nodes := []node{f1, f2, f3, f4, f5}
 	return ReturningStep[Record5[T1, T2, T3, T4, T5]]{
-		stmt:    stmt,
-		dialect: d,
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
 		scan: func(rows *sql.Rows) (Record5[T1, T2, T3, T4, T5], error) {
 			var r Record5[T1, T2, T3, T4, T5]
 			err := scanRowForFields(rows, nodes, &r.V1, &r.V2, &r.V3, &r.V4, &r.V5)
@@ -320,11 +327,12 @@ func makeReturning5[T1, T2, T3, T4, T5 any](attach returningAttach, f1 SelectFie
 }
 
 func makeReturning6[T1, T2, T3, T4, T5, T6 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5], f6 SelectField[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
-	stmt, d := attach([]AnyField{f1, f2, f3, f4, f5, f6})
+	stmt, d, explicit := attach([]AnyField{f1, f2, f3, f4, f5, f6})
 	nodes := []node{f1, f2, f3, f4, f5, f6}
 	return ReturningStep[Record6[T1, T2, T3, T4, T5, T6]]{
-		stmt:    stmt,
-		dialect: d,
+		stmt:            stmt,
+		dialect:         d,
+		dialectExplicit: explicit,
 		scan: func(rows *sql.Rows) (Record6[T1, T2, T3, T4, T5, T6], error) {
 			var r Record6[T1, T2, T3, T4, T5, T6]
 			err := scanRowForFields(rows, nodes, &r.V1, &r.V2, &r.V3, &r.V4, &r.V5, &r.V6)

@@ -332,6 +332,7 @@ func (s InsertFinalStep) render(b *builder)                       { s.builder().
 func (s InsertFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s InsertFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
 func (s InsertFinalStep) boundDialect() Dialect                   { return s.builder().dialect }
+func (s InsertFinalStep) isDialectExplicit() bool                 { return s.builder().dialectExplicit }
 func (s InsertFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }
@@ -487,9 +488,12 @@ type insertBuilder struct {
 // InsertInto begins an INSERT into the given table.
 func InsertInto(t Table) InsertSetStep {
 	stmt := &insertStmt{}
-	if isNilTable(t) {
+	switch {
+	case isNilTable(t):
 		stmt.err = ErrNilTable
-	} else {
+	case isNonWritableTable(t):
+		stmt.err = ErrNonWritableTable
+	default:
 		stmt.tableSchema = tableSchemaOf(t)
 		stmt.tableName = t.TableName()
 	}
@@ -686,10 +690,10 @@ func (b *insertBuilder) conflictUpdateWhere(c Condition) *insertBuilder {
 	return cp
 }
 
-func (b *insertBuilder) attachReturning(cols []AnyField) (node, Dialect) {
+func (b *insertBuilder) attachReturning(cols []AnyField) (node, Dialect, bool) {
 	cp := b.clone()
 	cp.stmt.returning = newReturning(cols)
-	return cp, cp.dialect
+	return cp, cp.dialect, cp.dialectExplicit
 }
 
 func (b *insertBuilder) using(d Dialect) *insertBuilder {

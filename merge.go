@@ -201,10 +201,10 @@ func (b *mergeBuilder) using(d Dialect) *mergeBuilder {
 	return cp
 }
 
-func (b *mergeBuilder) attachReturning(cols []AnyField) (node, Dialect) {
+func (b *mergeBuilder) attachReturning(cols []AnyField) (node, Dialect, bool) {
 	cp := b.clone()
 	cp.stmt.returning = newReturning(cols)
-	return cp, cp.dialect
+	return cp, cp.dialect, cp.dialectExplicit
 }
 
 func (b *mergeBuilder) execute(ctx context.Context, db Querier) (sql.Result, error) {
@@ -312,7 +312,7 @@ func buildMergeInsertValues(requireCond bool, cond Condition, cols []AnyField, v
 			nodes[i] = n
 			continue
 		}
-		if fb, ok := cols[i].(fieldBinder); ok {
+		if fb := findFieldBinder(cols[i]); fb != nil {
 			nodes[i] = fb.bindValue(v)
 			continue
 		}
@@ -365,9 +365,12 @@ func (s MergeWhenStep) builder() *mergeBuilder {
 // MergeInto begins a PostgreSQL MERGE INTO statement targeting t.
 func MergeInto(target Table) MergeUsingStep {
 	stmt := &mergeStmt{}
-	if isNilTable(target) {
+	switch {
+	case isNilTable(target):
 		stmt.err = ErrNilTable
-	} else {
+	case isNonWritableTable(target):
+		stmt.err = ErrNonWritableTable
+	default:
 		stmt.target = target
 	}
 	return wrapMergeUsing(&mergeBuilder{stmt: stmt, dialect: Postgres()})
@@ -520,6 +523,7 @@ func (s MergeWhenStep) render(b *builder)                       { s.builder().re
 func (s MergeWhenStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s MergeWhenStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
 func (s MergeWhenStep) boundDialect() Dialect                   { return s.builder().boundDialect() }
+func (s MergeWhenStep) isDialectExplicit() bool                 { return s.builder().dialectExplicit }
 func (s MergeWhenStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }

@@ -24,6 +24,9 @@ func Truncate(t Table) TruncateStep {
 	if isNilTable(t) {
 		return TruncateStep{dialect: Postgres(), err: ErrNilTable}
 	}
+	if isNonWritableTable(t) {
+		return TruncateStep{dialect: Postgres(), err: ErrNonWritableTable}
+	}
 	return TruncateStep{
 		tableSchema: tableSchemaOf(t),
 		tableName:   t.TableName(),
@@ -79,7 +82,8 @@ func (s TruncateStep) Using(d Dialect) TruncateStep {
 	return cp
 }
 
-func (s TruncateStep) boundDialect() Dialect { return s.activeDialect() }
+func (s TruncateStep) boundDialect() Dialect   { return s.activeDialect() }
+func (s TruncateStep) isDialectExplicit() bool { return s.dialectExplicit }
 
 func (s TruncateStep) render(b *builder) {
 	if s.err != nil {
@@ -187,7 +191,11 @@ func Explain(stmt Statement) ExplainStep {
 	if bp, ok := stmt.(boundDialectProvider); ok && bp.boundDialect() != nil {
 		d = bp.boundDialect()
 	}
-	return ExplainStep{stmt: n, dialect: d}
+	explicit := false
+	if ep, ok := stmt.(dialectExplicitProvider); ok {
+		explicit = ep.isDialectExplicit()
+	}
+	return ExplainStep{stmt: n, dialect: d, dialectExplicit: explicit}
 }
 
 // ExplainAnalyze is a shorthand for Explain(stmt).Analyze().
@@ -245,7 +253,8 @@ func (s ExplainStep) Using(d Dialect) ExplainStep {
 	return cp
 }
 
-func (s ExplainStep) boundDialect() Dialect { return s.activeDialect() }
+func (s ExplainStep) boundDialect() Dialect   { return s.activeDialect() }
+func (s ExplainStep) isDialectExplicit() bool { return s.dialectExplicit }
 
 func (s ExplainStep) pgOptions() ([]string, error) {
 	var opts []string

@@ -1,6 +1,11 @@
 package gooq
 
-import "strconv"
+import (
+	"database/sql/driver"
+	"reflect"
+	"strconv"
+	"strings"
+)
 
 type tupleNode struct {
 	items []node
@@ -43,7 +48,7 @@ func (n *tupleInNode) render(b *builder) {
 }
 
 func bindForField(f node, v any) node {
-	if fb, ok := f.(fieldBinder); ok {
+	if fb := findFieldBinder(f); fb != nil {
 		return fb.bindValue(v)
 	}
 	return bindOf(v)
@@ -202,6 +207,25 @@ func (r RowTuple3[T1, T2, T3]) LE(v1 T1, v2 T2, v3 T3) Condition {
 	return makeTupleCmp(r.fields(), "<=", []any{v1, v2, v3})
 }
 
+func (r RowTuple3[T1, T2, T3]) EQRow(o RowTuple3[T1, T2, T3]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "=")
+}
+func (r RowTuple3[T1, T2, T3]) NERow(o RowTuple3[T1, T2, T3]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "<>")
+}
+func (r RowTuple3[T1, T2, T3]) GTRow(o RowTuple3[T1, T2, T3]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), ">")
+}
+func (r RowTuple3[T1, T2, T3]) GERow(o RowTuple3[T1, T2, T3]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), ">=")
+}
+func (r RowTuple3[T1, T2, T3]) LTRow(o RowTuple3[T1, T2, T3]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "<")
+}
+func (r RowTuple3[T1, T2, T3]) LERow(o RowTuple3[T1, T2, T3]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "<=")
+}
+
 func (r RowTuple3[T1, T2, T3]) In(tuples ...Record3[T1, T2, T3]) Condition {
 	rows := make([][]any, len(tuples))
 	for i, t := range tuples {
@@ -250,6 +274,25 @@ func (r RowTuple4[T1, T2, T3, T4]) LT(v1 T1, v2 T2, v3 T3, v4 T4) Condition {
 }
 func (r RowTuple4[T1, T2, T3, T4]) LE(v1 T1, v2 T2, v3 T3, v4 T4) Condition {
 	return makeTupleCmp(r.fields(), "<=", []any{v1, v2, v3, v4})
+}
+
+func (r RowTuple4[T1, T2, T3, T4]) EQRow(o RowTuple4[T1, T2, T3, T4]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "=")
+}
+func (r RowTuple4[T1, T2, T3, T4]) NERow(o RowTuple4[T1, T2, T3, T4]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "<>")
+}
+func (r RowTuple4[T1, T2, T3, T4]) GTRow(o RowTuple4[T1, T2, T3, T4]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), ">")
+}
+func (r RowTuple4[T1, T2, T3, T4]) GERow(o RowTuple4[T1, T2, T3, T4]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), ">=")
+}
+func (r RowTuple4[T1, T2, T3, T4]) LTRow(o RowTuple4[T1, T2, T3, T4]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "<")
+}
+func (r RowTuple4[T1, T2, T3, T4]) LERow(o RowTuple4[T1, T2, T3, T4]) Condition {
+	return makeTupleFieldCmp(r.fields(), o.fields(), "<=")
 }
 
 func (r RowTuple4[T1, T2, T3, T4]) In(tuples ...Record4[T1, T2, T3, T4]) Condition {
@@ -332,7 +375,38 @@ func (o OrderTerm[T]) WithNullsLast() OrderTerm[T] {
 type seekSpec struct {
 	field node
 	desc  bool
+	nulls string // "", "FIRST", or "LAST"
 	val   any
+}
+
+type seekClause struct {
+	specs    []seekSpec
+	backward bool
+}
+
+func isSQLNullValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Ptr && rv.IsNil() {
+		return true
+	}
+	if dv, ok := v.(driver.Valuer); ok {
+		val, err := dv.Value()
+		return err == nil && val == nil
+	}
+	return false
+}
+
+func seekEffectiveNulls(nulls string, backward bool) string {
+	if !backward || nulls == "" {
+		return nulls
+	}
+	if nulls == "FIRST" {
+		return "LAST"
+	}
+	return "FIRST"
 }
 
 func seekCompareOp(desc, backward bool) string {
@@ -342,6 +416,75 @@ func seekCompareOp(desc, backward bool) string {
 	return ">"
 }
 
+// seekNullCursorNode handles a NULL seek cursor when NULLS FIRST/LAST was not
+// specified explicitly, using the active dialect's default NULL ordering
+// (PostgreSQL: ASC=LAST, DESC=FIRST; SQLite: ASC=FIRST, DESC=LAST).
+type seekNullCursorNode struct {
+	field node
+	desc  bool
+}
+
+func (n *seekNullCursorNode) render(b *builder) {
+	nullsFirst := n.desc
+	if b.dialect.Name() == "sqlite" {
+		nullsFirst = !n.desc
+	}
+	if nullsFirst {
+		n.field.render(b)
+		b.writeString(" IS NOT NULL")
+		return
+	}
+	b.writeString("1 = 0")
+}
+
+func seekTermEq(sp seekSpec) Condition {
+	if isSQLNullValue(sp.val) {
+		return newCondition(&nullPredicate{operand: sp.field})
+	}
+	return newCondition(&binaryPredicate{
+		left:  sp.field,
+		op:    "=",
+		right: bindForField(sp.field, sp.val),
+	})
+}
+
+func seekTermAfter(sp seekSpec, backward bool) Condition {
+	effDesc := sp.desc != backward
+	effNulls := seekEffectiveNulls(sp.nulls, backward)
+	if isSQLNullValue(sp.val) {
+		switch effNulls {
+		case "FIRST":
+			return newCondition(&nullPredicate{operand: sp.field, negated: true})
+		case "LAST":
+			return False()
+		default:
+			return newCondition(&seekNullCursorNode{field: sp.field, desc: effDesc})
+		}
+	}
+	cmp := newCondition(&binaryPredicate{
+		left:  sp.field,
+		op:    seekCompareOp(sp.desc, backward),
+		right: bindForField(sp.field, sp.val),
+	})
+	if effNulls == "LAST" {
+		return Or(cmp, newCondition(&nullPredicate{operand: sp.field}))
+	}
+	return cmp
+}
+
+func canUseUniformTupleSeek(specs []seekSpec) bool {
+	if len(specs) <= 1 {
+		return false
+	}
+	firstDesc := specs[0].desc
+	for _, sp := range specs {
+		if sp.desc != firstDesc || sp.nulls != "" || isSQLNullValue(sp.val) {
+			return false
+		}
+	}
+	return true
+}
+
 func buildSeekCondition(specs []seekSpec, backward bool) Condition {
 	for _, sp := range specs {
 		if isNilNode(sp.field) {
@@ -349,56 +492,248 @@ func buildSeekCondition(specs []seekSpec, backward bool) Condition {
 		}
 	}
 	if len(specs) == 1 {
-		op := seekCompareOp(specs[0].desc, backward)
-		return newCondition(&binaryPredicate{
-			left:  specs[0].field,
-			op:    op,
-			right: bindForField(specs[0].field, specs[0].val),
-		})
+		return seekTermAfter(specs[0], backward)
 	}
-	uniform := true
-	firstDesc := specs[0].desc
-	for _, sp := range specs[1:] {
-		if sp.desc != firstDesc {
-			uniform = false
-			break
-		}
-	}
-	if uniform {
+	if canUseUniformTupleSeek(specs) {
 		fields := make([]node, len(specs))
 		vals := make([]any, len(specs))
 		for i, sp := range specs {
 			fields[i] = sp.field
 			vals[i] = sp.val
 		}
-		return makeTupleCmp(fields, seekCompareOp(firstDesc, backward), vals)
+		return makeTupleCmp(fields, seekCompareOp(specs[0].desc, backward), vals)
 	}
-	// Mixed ASC/DESC directions: exact lexicographic disjunction.
+	// Mixed ASC/DESC or NULL-aware keyset: exact lexicographic disjunction.
 	var disj node
 	for i, sp := range specs {
 		var branch node
 		for j := 0; j < i; j++ {
-			eq := newCondition(&binaryPredicate{
-				left:  specs[j].field,
-				op:    "=",
-				right: bindForField(specs[j].field, specs[j].val),
-			})
-			branch = combineBool(branch, "AND", eq)
+			branch = combineBool(branch, "AND", seekTermEq(specs[j]))
 		}
-		cmp := newCondition(&binaryPredicate{
-			left:  sp.field,
-			op:    seekCompareOp(sp.desc, backward),
-			right: bindForField(sp.field, sp.val),
-		})
-		branch = combineBool(branch, "AND", cmp)
+		branch = combineBool(branch, "AND", seekTermAfter(sp, backward))
 		disj = combineBool(disj, "OR", newCondition(branch))
 	}
 	return newCondition(disj)
 }
 
+func combineSeekClauses(acc node, seeks []seekClause) node {
+	for _, sc := range seeks {
+		acc = combineBool(acc, "AND", buildSeekCondition(sc.specs, sc.backward))
+	}
+	return acc
+}
+
+func isAggregateFuncName(name string) bool {
+	switch strings.ToUpper(name) {
+	case "COUNT", "SUM", "AVG", "MIN", "MAX", "STRING_AGG", "ARRAY_AGG", "GROUP_CONCAT":
+		return true
+	default:
+		return false
+	}
+}
+
+func funcNodeContainsAggregate(fn *funcNode) bool {
+	if isAggregateFuncName(fn.name) {
+		return true
+	}
+	for _, a := range fn.args {
+		if nodeContainsAggregate(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeContainsAggregate(n node) bool {
+	if isNilNode(n) {
+		return false
+	}
+	switch x := unwrapAllExpr(n).(type) {
+	case *aggNode:
+		return true
+	case *funcNode:
+		return funcNodeContainsAggregate(x)
+	case *aliasNode:
+		return nodeContainsAggregate(x.inner)
+	default:
+		return false
+	}
+}
+
+func (s *selectStmt) seekBelongsInHaving() bool {
+	if len(s.seeks) == 0 {
+		return false
+	}
+	if len(s.groupBy) > 0 || s.having != nil {
+		return true
+	}
+	for _, sc := range s.seeks {
+		for _, sp := range sc.specs {
+			if nodeContainsAggregate(sp.field) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func projectionOutputName(item node, idx int) (string, bool) {
+	if isNilNode(item) {
+		return "", false
+	}
+	if _, isStar := unwrapAllExpr(item).(*starNode); isStar {
+		return "*", true
+	}
+	if an := outermostAliasNode(item); an != nil && an.alias != "" {
+		return an.alias, false
+	}
+	if af, ok := item.(AnyField); ok && af.Name() != "" {
+		return af.Name(), false
+	}
+	return "__c" + strconv.Itoa(idx), false
+}
+
+const distinctOnDerivedAlias = "__gooq_d"
+
+func (s *selectStmt) renderDistinctOnOuterSelect(b *builder) bool {
+	outNames := make([]string, len(s.projection))
+	for i, item := range s.projection {
+		name, isStar := projectionOutputName(item, i)
+		if isStar {
+			b.setError(ErrDistinctOnUnsupported)
+			return false
+		}
+		outNames[i] = name
+	}
+	b.writeString("SELECT ")
+	for i, name := range outNames {
+		if i > 0 {
+			b.writeString(", ")
+		}
+		b.writeIdentifier(distinctOnDerivedAlias, "__c"+strconv.Itoa(i))
+		b.writeString(" AS ")
+		b.writeIdentifier(name)
+	}
+	return true
+}
+
+func (s *selectStmt) renderDistinctOnInnerProjections(b *builder) ([]seekClause, bool) {
+	b.writeString(" FROM (SELECT DISTINCT ON (")
+	renderList(b, s.distinctOn)
+	b.writeString(") ")
+	for i, item := range s.projection {
+		if i > 0 {
+			b.writeString(", ")
+		}
+		if an := outermostAliasNode(item); an != nil {
+			an.inner.render(b)
+		} else {
+			item.render(b)
+		}
+		b.writeString(" AS ")
+		b.writeIdentifier("__c" + strconv.Itoa(i))
+	}
+	outerSeeks := make([]seekClause, len(s.seeks))
+	for ci, sc := range s.seeks {
+		outerSpecs := make([]seekSpec, len(sc.specs))
+		for si, sp := range sc.specs {
+			if isNilNode(sp.field) {
+				b.setError(ErrNilOperand)
+				return nil, false
+			}
+			skName := "__sk_" + strconv.Itoa(ci) + "_" + strconv.Itoa(si)
+			b.writeString(", ")
+			sp.field.render(b)
+			b.writeString(" AS ")
+			b.writeIdentifier(skName)
+			col := node(&columnNode{qualifier: distinctOnDerivedAlias, name: skName, aliased: true})
+			if fb := findFieldBinder(sp.field); fb != nil {
+				col = &scannedNode{inner: col, binder: fb}
+			}
+			outerSpecs[si] = seekSpec{field: col, desc: sp.desc, nulls: sp.nulls, val: sp.val}
+		}
+		outerSeeks[ci] = seekClause{specs: outerSpecs, backward: sc.backward}
+	}
+	return outerSeeks, true
+}
+
+func renderOuterSeekOrderBy(b *builder, outerSeeks []seekClause) {
+	if len(outerSeeks) == 0 || len(outerSeeks[0].specs) == 0 {
+		return
+	}
+	b.writeString(" ORDER BY ")
+	for i, sp := range outerSeeks[0].specs {
+		if i > 0 {
+			b.writeString(", ")
+		}
+		sp.field.render(b)
+		if sp.desc {
+			b.writeString(" DESC")
+		} else {
+			b.writeString(" ASC")
+		}
+		if sp.nulls != "" {
+			b.writeString(" NULLS ")
+			b.writeString(sp.nulls)
+		}
+	}
+}
+
+func (s *selectStmt) renderDistinctOnSeek(b *builder) {
+	if b.dialect.Name() == "sqlite" {
+		b.setError(ErrDistinctOnUnsupported)
+		return
+	}
+	if s.with != nil {
+		s.with.render(b)
+	}
+	if !s.renderDistinctOnOuterSelect(b) {
+		return
+	}
+	outerSeeks, ok := s.renderDistinctOnInnerProjections(b)
+	if !ok {
+		return
+	}
+
+	whereSemi := renderFromAndJoins(b, s.from, s.joins)
+	var innerWhere node
+	for _, sa := range whereSemi {
+		innerWhere = combineBool(innerWhere, "AND", newCondition(sa))
+	}
+	if s.where != nil {
+		innerWhere = combineBool(innerWhere, "AND", newCondition(s.where))
+	}
+	if innerWhere != nil {
+		b.writeString(" WHERE ")
+		innerWhere.render(b)
+	}
+	if len(s.groupBy) > 0 {
+		b.writeString(" GROUP BY ")
+		renderList(b, s.groupBy)
+	}
+	if s.having != nil {
+		b.writeString(" HAVING ")
+		s.having.render(b)
+	}
+	if len(s.orderBy) > 0 {
+		b.writeString(" ORDER BY ")
+		renderList(b, s.orderBy)
+	}
+	b.writeString(") AS ")
+	b.writeIdentifier(distinctOnDerivedAlias)
+
+	if outerWhere := combineSeekClauses(nil, outerSeeks); outerWhere != nil {
+		b.writeString(" WHERE ")
+		outerWhere.render(b)
+	}
+	renderOuterSeekOrderBy(b, outerSeeks)
+	renderPagination(b, s.limit, s.limitNode, s.offset, s.offsetNode, s.withTies, len(s.orderBy) > 0)
+	b.dialect.renderLock(b, s.lockMode, s.skipLocked)
+}
+
 func (s *selectBuilder[R]) applySeek(specs []seekSpec, backward bool) *selectBuilder[R] {
 	cp := s.clone()
-	cp.stmt.seekCond = combineBool(cp.stmt.seekCond, "AND", buildSeekCondition(specs, backward))
+	cp.stmt.seeks = append(cp.stmt.seeks, seekClause{specs: specs, backward: backward})
 	return cp
 }
 
@@ -411,11 +746,11 @@ type SelectSeekStep1[R, T1 any] struct {
 }
 
 func (s SelectSeekStep1[R, T1]) Seek(v1 T1) SelectLimitStep[R] {
-	return wrapLimit(s.builder().applySeek([]seekSpec{{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1}}, false))
+	return wrapLimit(s.builder().applySeek([]seekSpec{{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1}}, false))
 }
 
 func (s SelectSeekStep1[R, T1]) SeekBefore(v1 T1) SelectLimitStep[R] {
-	return wrapLimit(s.builder().applySeek([]seekSpec{{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1}}, true))
+	return wrapLimit(s.builder().applySeek([]seekSpec{{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1}}, true))
 }
 
 type SelectSeekStep2[R, T1, T2 any] struct {
@@ -426,15 +761,15 @@ type SelectSeekStep2[R, T1, T2 any] struct {
 
 func (s SelectSeekStep2[R, T1, T2]) Seek(v1 T1, v2 T2) SelectLimitStep[R] {
 	return wrapLimit(s.builder().applySeek([]seekSpec{
-		{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1},
-		{field: s.o2.field, desc: s.o2.dir == "DESC", val: v2},
+		{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1},
+		{field: s.o2.field, desc: s.o2.dir == "DESC", nulls: s.o2.nulls, val: v2},
 	}, false))
 }
 
 func (s SelectSeekStep2[R, T1, T2]) SeekBefore(v1 T1, v2 T2) SelectLimitStep[R] {
 	return wrapLimit(s.builder().applySeek([]seekSpec{
-		{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1},
-		{field: s.o2.field, desc: s.o2.dir == "DESC", val: v2},
+		{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1},
+		{field: s.o2.field, desc: s.o2.dir == "DESC", nulls: s.o2.nulls, val: v2},
 	}, true))
 }
 
@@ -447,17 +782,17 @@ type SelectSeekStep3[R, T1, T2, T3 any] struct {
 
 func (s SelectSeekStep3[R, T1, T2, T3]) Seek(v1 T1, v2 T2, v3 T3) SelectLimitStep[R] {
 	return wrapLimit(s.builder().applySeek([]seekSpec{
-		{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1},
-		{field: s.o2.field, desc: s.o2.dir == "DESC", val: v2},
-		{field: s.o3.field, desc: s.o3.dir == "DESC", val: v3},
+		{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1},
+		{field: s.o2.field, desc: s.o2.dir == "DESC", nulls: s.o2.nulls, val: v2},
+		{field: s.o3.field, desc: s.o3.dir == "DESC", nulls: s.o3.nulls, val: v3},
 	}, false))
 }
 
 func (s SelectSeekStep3[R, T1, T2, T3]) SeekBefore(v1 T1, v2 T2, v3 T3) SelectLimitStep[R] {
 	return wrapLimit(s.builder().applySeek([]seekSpec{
-		{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1},
-		{field: s.o2.field, desc: s.o2.dir == "DESC", val: v2},
-		{field: s.o3.field, desc: s.o3.dir == "DESC", val: v3},
+		{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1},
+		{field: s.o2.field, desc: s.o2.dir == "DESC", nulls: s.o2.nulls, val: v2},
+		{field: s.o3.field, desc: s.o3.dir == "DESC", nulls: s.o3.nulls, val: v3},
 	}, true))
 }
 
@@ -471,19 +806,19 @@ type SelectSeekStep4[R, T1, T2, T3, T4 any] struct {
 
 func (s SelectSeekStep4[R, T1, T2, T3, T4]) Seek(v1 T1, v2 T2, v3 T3, v4 T4) SelectLimitStep[R] {
 	return wrapLimit(s.builder().applySeek([]seekSpec{
-		{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1},
-		{field: s.o2.field, desc: s.o2.dir == "DESC", val: v2},
-		{field: s.o3.field, desc: s.o3.dir == "DESC", val: v3},
-		{field: s.o4.field, desc: s.o4.dir == "DESC", val: v4},
+		{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1},
+		{field: s.o2.field, desc: s.o2.dir == "DESC", nulls: s.o2.nulls, val: v2},
+		{field: s.o3.field, desc: s.o3.dir == "DESC", nulls: s.o3.nulls, val: v3},
+		{field: s.o4.field, desc: s.o4.dir == "DESC", nulls: s.o4.nulls, val: v4},
 	}, false))
 }
 
 func (s SelectSeekStep4[R, T1, T2, T3, T4]) SeekBefore(v1 T1, v2 T2, v3 T3, v4 T4) SelectLimitStep[R] {
 	return wrapLimit(s.builder().applySeek([]seekSpec{
-		{field: s.o1.field, desc: s.o1.dir == "DESC", val: v1},
-		{field: s.o2.field, desc: s.o2.dir == "DESC", val: v2},
-		{field: s.o3.field, desc: s.o3.dir == "DESC", val: v3},
-		{field: s.o4.field, desc: s.o4.dir == "DESC", val: v4},
+		{field: s.o1.field, desc: s.o1.dir == "DESC", nulls: s.o1.nulls, val: v1},
+		{field: s.o2.field, desc: s.o2.dir == "DESC", nulls: s.o2.nulls, val: v2},
+		{field: s.o3.field, desc: s.o3.dir == "DESC", nulls: s.o3.nulls, val: v3},
+		{field: s.o4.field, desc: s.o4.dir == "DESC", nulls: s.o4.nulls, val: v4},
 	}, true))
 }
 
@@ -608,13 +943,17 @@ func (s SelectSetOpLimitStep[R]) WithTies() SelectSetOpLimitStep[R] {
 	return wrapSetOpLimit(s.builder().withTies())
 }
 
-func renderWithTies(b *builder, limit *int64, limitNode node, offset *int64, offsetNode node) {
+func renderWithTies(b *builder, limit *int64, limitNode node, offset *int64, offsetNode node, hasOrderBy bool) {
 	if b.dialect.Name() == "sqlite" {
 		b.setError(ErrWithTiesUnsupported)
 		return
 	}
 	if limit == nil && limitNode == nil {
 		b.setError(ErrWithTiesRequiresLimit)
+		return
+	}
+	if !hasOrderBy {
+		b.setError(ErrWithTiesRequiresOrderBy)
 		return
 	}
 	if offset != nil {
@@ -637,9 +976,9 @@ func renderWithTies(b *builder, limit *int64, limitNode node, offset *int64, off
 	b.writeString(" ROWS WITH TIES")
 }
 
-func renderPagination(b *builder, limit *int64, limitNode node, offset *int64, offsetNode node, withTies bool) {
+func renderPagination(b *builder, limit *int64, limitNode node, offset *int64, offsetNode node, withTies, hasOrderBy bool) {
 	if withTies {
-		renderWithTies(b, limit, limitNode, offset, offsetNode)
+		renderWithTies(b, limit, limitNode, offset, offsetNode, hasOrderBy)
 		return
 	}
 	if limitNode == nil && offsetNode == nil {
