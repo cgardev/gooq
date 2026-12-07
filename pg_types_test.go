@@ -70,20 +70,20 @@ func TestPGArrayFieldAndScanner(t *testing.T) {
 		wantSQL  string
 		wantArgs int
 	}{
-		{"ArrayContains", tags.ArrayContains("go", "sql"), `("posts"."tags" @> ARRAY[$1, $2])`, 2},
+		{"ArrayContains", tags.ArrayContains("go", "sql"), `("posts"."tags" @> ARRAY[CAST($1 AS TEXT), CAST($2 AS TEXT)])`, 2},
 		{"ArrayContainedBy empty", tags.ArrayContainedBy(), `("posts"."tags" <@ ARRAY[]::TEXT[])`, 0},
-		{"ArrayOverlaps int64", nums.ArrayOverlaps(1, 2), `("posts"."nums" && ARRAY[$1, $2])`, 2},
+		{"ArrayOverlaps int64", nums.ArrayOverlaps(1, 2), `("posts"."nums" && ARRAY[CAST($1 AS BIGINT), CAST($2 AS BIGINT)])`, 2},
 		{"ArrayLength", tags.ArrayLength(), `ARRAY_LENGTH("posts"."tags", 1)`, 0},
 		{"Cardinality", tags.Cardinality(), `CARDINALITY("posts"."tags")`, 0},
 		{"Any", tags.Any("go"), `($1 = ANY("posts"."tags"))`, 1},
 		{"All", nums.All(7), `($1 = ALL("posts"."nums"))`, 1},
-		{"EQ non-empty", tags.EQ([]string{"a", "b"}), `("posts"."tags" = ARRAY[$1, $2])`, 2},
+		{"EQ non-empty", tags.EQ([]string{"a", "b"}), `("posts"."tags" = ARRAY[CAST($1 AS TEXT), CAST($2 AS TEXT)])`, 2},
 		{"NE empty", nums.NE([]int64{}), `("posts"."nums" <> ARRAY[]::BIGINT[])`, 0},
 		{"IsDistinctFrom nil", tags.IsDistinctFrom(nil), `("posts"."tags" IS DISTINCT FROM NULL)`, 0},
-		{"IsNotDistinctFrom", tags.IsNotDistinctFrom([]string{"x"}), `("posts"."tags" IS NOT DISTINCT FROM ARRAY[$1])`, 1},
-		{"In", tags.In([]string{"a"}, []string{"b"}), `"posts"."tags" IN (ARRAY[$1], ARRAY[$2])`, 2},
-		{"NotIn", tags.NotIn([]string{"z"}), `"posts"."tags" NOT IN (ARRAY[$1])`, 1},
-		{"Array literal", Array("a", "b").AliasAs("arr"), `ARRAY[$1, $2]`, 2},
+		{"IsNotDistinctFrom", tags.IsNotDistinctFrom([]string{"x"}), `("posts"."tags" IS NOT DISTINCT FROM ARRAY[CAST($1 AS TEXT)])`, 1},
+		{"In", tags.In([]string{"a"}, []string{"b"}), `"posts"."tags" IN (ARRAY[CAST($1 AS TEXT)], ARRAY[CAST($2 AS TEXT)])`, 2},
+		{"NotIn", tags.NotIn([]string{"z"}), `"posts"."tags" NOT IN (ARRAY[CAST($1 AS TEXT)])`, 1},
+		{"Array literal", Array("a", "b").AliasAs("arr"), `ARRAY[CAST($1 AS TEXT), CAST($2 AS TEXT)]`, 2},
 		{"ArrayAgg", ArrayAgg(Book.Title), `ARRAY_AGG("book"."title")`, 0},
 	}
 
@@ -103,7 +103,7 @@ func TestPGArrayFieldAndScanner(t *testing.T) {
 
 	// Set & Update rendering.
 	updSQL, updArgs, err := Update(tbl).Set(tags.Set([]string{"a", "b"})).Set(nums.Set(nil)).SQL()
-	if err != nil || updSQL != `UPDATE "posts" SET "tags" = ARRAY[$1, $2], "nums" = NULL` || len(updArgs) != 2 {
+	if err != nil || updSQL != `UPDATE "posts" SET "tags" = ARRAY[CAST($1 AS TEXT), CAST($2 AS TEXT)], "nums" = NULL` || len(updArgs) != 2 {
 		t.Fatalf("Update arrays: sql=%q args=%v err=%v", updSQL, updArgs, err)
 	}
 	if _, _, err := Select1(ArrayAgg[string](nil)).From(Book).SQL(); !errors.Is(err, ErrNilOperand) {

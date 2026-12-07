@@ -44,9 +44,10 @@ func (n *pgArrayLiteralNode[T]) render(b *builder) {
 		b.setError(ErrArrayUnsupported)
 		return
 	}
+	elemType := pgArrayElemType[T]()
 	if len(n.vals) == 0 {
 		b.writeString("ARRAY[]::")
-		b.writeString(pgArrayElemType[T]())
+		b.writeString(elemType)
 		b.writeString("[]")
 		return
 	}
@@ -55,7 +56,11 @@ func (n *pgArrayLiteralNode[T]) render(b *builder) {
 		if i > 0 {
 			b.writeString(", ")
 		}
+		b.writeString("CAST(")
 		b.bind(v)
+		b.writeString(" AS ")
+		b.writeString(elemType)
+		b.writeString(")")
 	}
 	b.writeString("]")
 }
