@@ -101,12 +101,12 @@ func generateSelects() string {
 		tp := typeParams(n)
 		record := fmt.Sprintf("Record%d[%s]", n, tp)
 
-		// signature parameters: f1 Field[T1], ..., fN Field[TN]
+		// signature parameters: f1 SelectField[T1], ..., fN SelectField[TN]
 		params := make([]string, n)
 		fields := make([]string, n)
 		scans := make([]string, n)
 		for i := 1; i <= n; i++ {
-			params[i-1] = fmt.Sprintf("f%d Field[T%d]", i, i)
+			params[i-1] = fmt.Sprintf("f%d SelectField[T%d]", i, i)
 			fields[i-1] = fmt.Sprintf("f%d", i)
 			scans[i-1] = fmt.Sprintf("&r.V%d", i)
 		}
@@ -134,7 +134,7 @@ func generateInsertColumns() string {
 		valParams := make([]string, n)
 		valRefs := make([]string, n)
 		for i := 1; i <= n; i++ {
-			colParams[i-1] = fmt.Sprintf("c%d Field[T%d]", i, i)
+			colParams[i-1] = fmt.Sprintf("c%d SelectField[T%d]", i, i)
 			colRefs[i-1] = fmt.Sprintf("c%d", i)
 			valParams[i-1] = fmt.Sprintf("v%d T%d", i, i)
 			valRefs[i-1] = fmt.Sprintf("v%d", i)

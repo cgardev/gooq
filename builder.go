@@ -1,6 +1,10 @@
 package gooq
 
-import "strings"
+import (
+	"database/sql"
+	"encoding/json"
+	"strings"
+)
 
 // builder accumulates the rendered SQL text together with its ordered bind
 // arguments while a statement tree renders itself node by node. A single
@@ -84,6 +88,13 @@ func (b *builder) writeIdentifier(parts ...string) {
 // bind appends a bind argument and writes its dialect-specific placeholder, or
 // formats the literal inline when inlineAll is active.
 func (b *builder) bind(v any) {
+	if nr, ok := v.(sql.Null[json.RawMessage]); ok {
+		if !nr.Valid {
+			v = nil
+		} else {
+			v = []byte(nr.V)
+		}
+	}
 	if b.inlineAll {
 		b.writeInlineLiteral(v)
 		return

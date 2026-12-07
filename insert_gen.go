@@ -18,7 +18,7 @@ func (s InsertValuesStep1[T1]) Select(sub SelectQuery[Record1[T1]]) InsertReturn
 }
 
 // Columns1 declares 1 typed target columns for INSERT.
-func (s InsertSetStep) Columns1[T1 any](c1 Field[T1]) InsertValuesStep1[T1] {
+func (s InsertSetStep) Columns1[T1 any](c1 SelectField[T1]) InsertValuesStep1[T1] {
 	return InsertValuesStep1[T1]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1}))}
 }
 
@@ -38,7 +38,7 @@ func (s InsertValuesStep2[T1, T2]) Select(sub SelectQuery[Record2[T1, T2]]) Inse
 }
 
 // Columns2 declares 2 typed target columns for INSERT.
-func (s InsertSetStep) Columns2[T1, T2 any](c1 Field[T1], c2 Field[T2]) InsertValuesStep2[T1, T2] {
+func (s InsertSetStep) Columns2[T1, T2 any](c1 SelectField[T1], c2 SelectField[T2]) InsertValuesStep2[T1, T2] {
 	return InsertValuesStep2[T1, T2]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2}))}
 }
 
@@ -58,7 +58,7 @@ func (s InsertValuesStep3[T1, T2, T3]) Select(sub SelectQuery[Record3[T1, T2, T3
 }
 
 // Columns3 declares 3 typed target columns for INSERT.
-func (s InsertSetStep) Columns3[T1, T2, T3 any](c1 Field[T1], c2 Field[T2], c3 Field[T3]) InsertValuesStep3[T1, T2, T3] {
+func (s InsertSetStep) Columns3[T1, T2, T3 any](c1 SelectField[T1], c2 SelectField[T2], c3 SelectField[T3]) InsertValuesStep3[T1, T2, T3] {
 	return InsertValuesStep3[T1, T2, T3]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2, c3}))}
 }
 
@@ -78,7 +78,7 @@ func (s InsertValuesStep4[T1, T2, T3, T4]) Select(sub SelectQuery[Record4[T1, T2
 }
 
 // Columns4 declares 4 typed target columns for INSERT.
-func (s InsertSetStep) Columns4[T1, T2, T3, T4 any](c1 Field[T1], c2 Field[T2], c3 Field[T3], c4 Field[T4]) InsertValuesStep4[T1, T2, T3, T4] {
+func (s InsertSetStep) Columns4[T1, T2, T3, T4 any](c1 SelectField[T1], c2 SelectField[T2], c3 SelectField[T3], c4 SelectField[T4]) InsertValuesStep4[T1, T2, T3, T4] {
 	return InsertValuesStep4[T1, T2, T3, T4]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2, c3, c4}))}
 }
 
@@ -98,7 +98,7 @@ func (s InsertValuesStep5[T1, T2, T3, T4, T5]) Select(sub SelectQuery[Record5[T1
 }
 
 // Columns5 declares 5 typed target columns for INSERT.
-func (s InsertSetStep) Columns5[T1, T2, T3, T4, T5 any](c1 Field[T1], c2 Field[T2], c3 Field[T3], c4 Field[T4], c5 Field[T5]) InsertValuesStep5[T1, T2, T3, T4, T5] {
+func (s InsertSetStep) Columns5[T1, T2, T3, T4, T5 any](c1 SelectField[T1], c2 SelectField[T2], c3 SelectField[T3], c4 SelectField[T4], c5 SelectField[T5]) InsertValuesStep5[T1, T2, T3, T4, T5] {
 	return InsertValuesStep5[T1, T2, T3, T4, T5]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2, c3, c4, c5}))}
 }
 
@@ -118,7 +118,7 @@ func (s InsertValuesStep6[T1, T2, T3, T4, T5, T6]) Select(sub SelectQuery[Record
 }
 
 // Columns6 declares 6 typed target columns for INSERT.
-func (s InsertSetStep) Columns6[T1, T2, T3, T4, T5, T6 any](c1 Field[T1], c2 Field[T2], c3 Field[T3], c4 Field[T4], c5 Field[T5], c6 Field[T6]) InsertValuesStep6[T1, T2, T3, T4, T5, T6] {
+func (s InsertSetStep) Columns6[T1, T2, T3, T4, T5, T6 any](c1 SelectField[T1], c2 SelectField[T2], c3 SelectField[T3], c4 SelectField[T4], c5 SelectField[T5], c6 SelectField[T6]) InsertValuesStep6[T1, T2, T3, T4, T5, T6] {
 	return InsertValuesStep6[T1, T2, T3, T4, T5, T6]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2, c3, c4, c5, c6}))}
 }
 
@@ -138,7 +138,7 @@ func (s InsertValuesStep7[T1, T2, T3, T4, T5, T6, T7]) Select(sub SelectQuery[Re
 }
 
 // Columns7 declares 7 typed target columns for INSERT.
-func (s InsertSetStep) Columns7[T1, T2, T3, T4, T5, T6, T7 any](c1 Field[T1], c2 Field[T2], c3 Field[T3], c4 Field[T4], c5 Field[T5], c6 Field[T6], c7 Field[T7]) InsertValuesStep7[T1, T2, T3, T4, T5, T6, T7] {
+func (s InsertSetStep) Columns7[T1, T2, T3, T4, T5, T6, T7 any](c1 SelectField[T1], c2 SelectField[T2], c3 SelectField[T3], c4 SelectField[T4], c5 SelectField[T5], c6 SelectField[T6], c7 SelectField[T7]) InsertValuesStep7[T1, T2, T3, T4, T5, T6, T7] {
 	return InsertValuesStep7[T1, T2, T3, T4, T5, T6, T7]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2, c3, c4, c5, c6, c7}))}
 }
 
@@ -158,6 +158,6 @@ func (s InsertValuesStep8[T1, T2, T3, T4, T5, T6, T7, T8]) Select(sub SelectQuer
 }
 
 // Columns8 declares 8 typed target columns for INSERT.
-func (s InsertSetStep) Columns8[T1, T2, T3, T4, T5, T6, T7, T8 any](c1 Field[T1], c2 Field[T2], c3 Field[T3], c4 Field[T4], c5 Field[T5], c6 Field[T6], c7 Field[T7], c8 Field[T8]) InsertValuesStep8[T1, T2, T3, T4, T5, T6, T7, T8] {
+func (s InsertSetStep) Columns8[T1, T2, T3, T4, T5, T6, T7, T8 any](c1 SelectField[T1], c2 SelectField[T2], c3 SelectField[T3], c4 SelectField[T4], c5 SelectField[T5], c6 SelectField[T6], c7 SelectField[T7], c8 SelectField[T8]) InsertValuesStep8[T1, T2, T3, T4, T5, T6, T7, T8] {
 	return InsertValuesStep8[T1, T2, T3, T4, T5, T6, T7, T8]{InsertOnConflictStep: wrapInsertOnConflict(s.builder().columns([]AnyField{c1, c2, c3, c4, c5, c6, c7, c8}))}
 }

@@ -8,12 +8,20 @@ type AnyField interface {
 	Name() string
 }
 
+// SelectField is a projected SQL column or expression whose scanned Go type is
+// ScanT. Both Field[T] (scanning into T) and NullField[T] (scanning into
+// sql.Null[T]) implement SelectField, allowing Select1..22, Returning1..6,
+// Columns1..8, and Record.Field to infer ScanT directly.
+type SelectField[ScanT any] interface {
+	AnyField
+	selectFieldScanType(ScanT)
+}
+
 // Field is a typed column or expression. Comparison methods take a value of the
 // field's own type T, so the compiler rejects mismatched comparisons. Field is
 // the Go counterpart of jOOQ's Field<T>.
 type Field[T any] interface {
-	node
-	Name() string
+	SelectField[T]
 
 	// Comparisons against a value of the field's type.
 	EQ(v T) Condition
@@ -77,9 +85,10 @@ type field[T any] struct {
 	name string
 }
 
-func (f field[T]) render(b *builder) { f.expr.render(b) }
-func (f field[T]) Name() string      { return f.name }
-func (f field[T]) unwrapExpr() node  { return f.expr }
+func (f field[T]) render(b *builder)     { f.expr.render(b) }
+func (f field[T]) Name() string          { return f.name }
+func (f field[T]) unwrapExpr() node      { return f.expr }
+func (f field[T]) selectFieldScanType(T) {}
 
 // scanTargetProvider is implemented by typed fields that can allocate a scan
 // destination of their element type. The dynamic Select uses it to scan each

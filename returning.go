@@ -240,7 +240,7 @@ func makeReturningDynamic(attach returningAttach, cols []AnyField) ReturningStep
 	}
 }
 
-func makeReturning1[T1 any](attach returningAttach, f1 Field[T1]) ReturningStep[Record1[T1]] {
+func makeReturning1[T1 any](attach returningAttach, f1 SelectField[T1]) ReturningStep[Record1[T1]] {
 	stmt, d := attach([]AnyField{f1})
 	return ReturningStep[Record1[T1]]{
 		stmt:    stmt,
@@ -253,7 +253,7 @@ func makeReturning1[T1 any](attach returningAttach, f1 Field[T1]) ReturningStep[
 	}
 }
 
-func makeReturning2[T1, T2 any](attach returningAttach, f1 Field[T1], f2 Field[T2]) ReturningStep[Record2[T1, T2]] {
+func makeReturning2[T1, T2 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2]) ReturningStep[Record2[T1, T2]] {
 	stmt, d := attach([]AnyField{f1, f2})
 	return ReturningStep[Record2[T1, T2]]{
 		stmt:    stmt,
@@ -266,7 +266,7 @@ func makeReturning2[T1, T2 any](attach returningAttach, f1 Field[T1], f2 Field[T
 	}
 }
 
-func makeReturning3[T1, T2, T3 any](attach returningAttach, f1 Field[T1], f2 Field[T2], f3 Field[T3]) ReturningStep[Record3[T1, T2, T3]] {
+func makeReturning3[T1, T2, T3 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3]) ReturningStep[Record3[T1, T2, T3]] {
 	stmt, d := attach([]AnyField{f1, f2, f3})
 	return ReturningStep[Record3[T1, T2, T3]]{
 		stmt:    stmt,
@@ -279,7 +279,7 @@ func makeReturning3[T1, T2, T3 any](attach returningAttach, f1 Field[T1], f2 Fie
 	}
 }
 
-func makeReturning4[T1, T2, T3, T4 any](attach returningAttach, f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
+func makeReturning4[T1, T2, T3, T4 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
 	stmt, d := attach([]AnyField{f1, f2, f3, f4})
 	return ReturningStep[Record4[T1, T2, T3, T4]]{
 		stmt:    stmt,
@@ -292,7 +292,7 @@ func makeReturning4[T1, T2, T3, T4 any](attach returningAttach, f1 Field[T1], f2
 	}
 }
 
-func makeReturning5[T1, T2, T3, T4, T5 any](attach returningAttach, f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
+func makeReturning5[T1, T2, T3, T4, T5 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
 	stmt, d := attach([]AnyField{f1, f2, f3, f4, f5})
 	return ReturningStep[Record5[T1, T2, T3, T4, T5]]{
 		stmt:    stmt,
@@ -305,7 +305,7 @@ func makeReturning5[T1, T2, T3, T4, T5 any](attach returningAttach, f1 Field[T1]
 	}
 }
 
-func makeReturning6[T1, T2, T3, T4, T5, T6 any](attach returningAttach, f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5], f6 Field[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
+func makeReturning6[T1, T2, T3, T4, T5, T6 any](attach returningAttach, f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5], f6 SelectField[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
 	stmt, d := attach([]AnyField{f1, f2, f3, f4, f5, f6})
 	return ReturningStep[Record6[T1, T2, T3, T4, T5, T6]]{
 		stmt:    stmt,

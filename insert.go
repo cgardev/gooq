@@ -323,32 +323,32 @@ func (s InsertReturningStep) Returning(cols ...AnyField) ReturningStep[Record] {
 }
 
 // Returning1 adds a typed 1-column RETURNING clause.
-func (s InsertReturningStep) Returning1[T1 any](f1 Field[T1]) ReturningStep[Record1[T1]] {
+func (s InsertReturningStep) Returning1[T1 any](f1 SelectField[T1]) ReturningStep[Record1[T1]] {
 	return makeReturning1(s.builder().attachReturning, f1)
 }
 
 // Returning2 adds a typed 2-column RETURNING clause.
-func (s InsertReturningStep) Returning2[T1, T2 any](f1 Field[T1], f2 Field[T2]) ReturningStep[Record2[T1, T2]] {
+func (s InsertReturningStep) Returning2[T1, T2 any](f1 SelectField[T1], f2 SelectField[T2]) ReturningStep[Record2[T1, T2]] {
 	return makeReturning2(s.builder().attachReturning, f1, f2)
 }
 
 // Returning3 adds a typed 3-column RETURNING clause.
-func (s InsertReturningStep) Returning3[T1, T2, T3 any](f1 Field[T1], f2 Field[T2], f3 Field[T3]) ReturningStep[Record3[T1, T2, T3]] {
+func (s InsertReturningStep) Returning3[T1, T2, T3 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3]) ReturningStep[Record3[T1, T2, T3]] {
 	return makeReturning3(s.builder().attachReturning, f1, f2, f3)
 }
 
 // Returning4 adds a typed 4-column RETURNING clause.
-func (s InsertReturningStep) Returning4[T1, T2, T3, T4 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
+func (s InsertReturningStep) Returning4[T1, T2, T3, T4 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4]) ReturningStep[Record4[T1, T2, T3, T4]] {
 	return makeReturning4(s.builder().attachReturning, f1, f2, f3, f4)
 }
 
 // Returning5 adds a typed 5-column RETURNING clause.
-func (s InsertReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
+func (s InsertReturningStep) Returning5[T1, T2, T3, T4, T5 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5]) ReturningStep[Record5[T1, T2, T3, T4, T5]] {
 	return makeReturning5(s.builder().attachReturning, f1, f2, f3, f4, f5)
 }
 
 // Returning6 adds a typed 6-column RETURNING clause.
-func (s InsertReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 Field[T1], f2 Field[T2], f3 Field[T3], f4 Field[T4], f5 Field[T5], f6 Field[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
+func (s InsertReturningStep) Returning6[T1, T2, T3, T4, T5, T6 any](f1 SelectField[T1], f2 SelectField[T2], f3 SelectField[T3], f4 SelectField[T4], f5 SelectField[T5], f6 SelectField[T6]) ReturningStep[Record6[T1, T2, T3, T4, T5, T6]] {
 	return makeReturning6(s.builder().attachReturning, f1, f2, f3, f4, f5, f6)
 }
 

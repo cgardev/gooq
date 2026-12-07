@@ -1,6 +1,7 @@
 package gooq
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"reflect"
@@ -65,8 +66,9 @@ func (r Record) GetByName(name string) any {
 }
 
 // Field returns the value of the column named by f converted to T, inferring T
-// from f. It returns ErrNilOperand when f is nil.
-func (r Record) Field[T any](f Field[T]) (T, error) {
+// from f (T for Field[T], sql.Null[T] for NullField[T]). It returns
+// ErrNilOperand when f is nil.
+func (r Record) Field[T any](f SelectField[T]) (T, error) {
 	if isNilNode(f) {
 		var zero T
 		return zero, ErrNilOperand
@@ -162,6 +164,19 @@ func convertRecordValue[T any](value any, position string) (T, error) {
 		}
 	}
 	targetType := reflect.TypeFor[T]()
+	if targetType != nil && targetType.Kind() == reflect.Struct && targetType.PkgPath() == "database/sql" && strings.HasPrefix(targetType.Name(), "Null[") {
+		dst := new(T)
+		if wt := wrapScanTarget(dst); wt != nil {
+			if err := wt.Scan(value); err == nil {
+				return *dst, nil
+			}
+		}
+		if sc, ok := any(dst).(sql.Scanner); ok {
+			if err := sc.Scan(value); err == nil {
+				return *dst, nil
+			}
+		}
+	}
 	if targetType != nil && isNumericKind(targetType.Kind()) {
 		source := reflect.ValueOf(value)
 		if isNumericKind(source.Kind()) && source.Type().ConvertibleTo(targetType) {
