@@ -36,7 +36,7 @@ import (
 
 gooq executes against the standard `database/sql` types. Any `*sql.DB` or
 `*sql.Tx` satisfies the `gooq.Querier` interface used by the terminal `Fetch`
-and `Execute` methods. Wrap `*sql.DB` with `gooq.NewDB` to attach a default
+and `Execute` methods. Wrap `*sql.DB` with `gooq.New` to attach a default
 dialect, execution hooks, schema/table remapping, and nested savepoint
 transactions:
 
@@ -47,7 +47,7 @@ if err != nil {
 }
 defer conn.Close()
 
-qdb := gooq.NewDB(conn, gooq.Postgres())
+qdb := gooq.New(conn, gooq.Postgres())
 ```
 
 ## Generating typed accessors

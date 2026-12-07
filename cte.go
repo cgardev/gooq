@@ -99,6 +99,97 @@ func (s CTENameStep) AsNotMaterialized(query Subquery) CTE {
 	return s.build(query, "NOT MATERIALIZED")
 }
 
+// TableName returns the CTE's declared name so a CTENameStep can serve as a
+// self-reference inside a WITH RECURSIVE query before As(...) is called.
+func (s CTENameStep) TableName() string { return s.name }
+
+func (s CTENameStep) render(b *builder) {
+	if s.err != nil {
+		b.setError(s.err)
+		return
+	}
+	if s.name == "" {
+		b.setError(ErrInvalidAlias)
+		return
+	}
+	b.writeIdentifier(s.name)
+}
+
+// Field returns a typed Field[T] referencing col's output name on this CTE
+// (useful inside recursive CTE definitions before As(...) is called).
+func (s CTENameStep) Field[T any](col Field[T]) Field[T] {
+	return qualifiedTableField[T](s.name, s.err, col)
+}
+
+// NullField returns a typed NullField[T] referencing col's output name on this CTE.
+func (s CTENameStep) NullField[T any](col NullField[T]) NullField[T] {
+	return qualifiedTableNullField[T](s.name, s.err, col)
+}
+
+// Column returns a typed Field[T] referencing an explicit column name on this CTE.
+func (s CTENameStep) Column[T any](name string) Field[T] {
+	return qualifiedTableColumn[T](s.name, s.err, name)
+}
+
+// NullColumn returns a typed NullField[T] referencing an explicit column name on this CTE.
+func (s CTENameStep) NullColumn[T any](name string) NullField[T] {
+	return qualifiedTableNullColumn[T](s.name, s.err, name)
+}
+
+func qualifiedTableField[T any](qualifier string, tableErr error, col Field[T]) Field[T] {
+	if tableErr != nil {
+		return field[T]{expr: &errNode{err: tableErr}}
+	}
+	if isNilNode(col) || col.Name() == "" {
+		return field[T]{expr: &errNode{err: ErrNilOperand}}
+	}
+	return field[T]{
+		expr: qualifiedSubqueryColNode(qualifier, col.Name(), col),
+		name: col.Name(),
+	}
+}
+
+func qualifiedTableNullField[T any](qualifier string, tableErr error, col NullField[T]) NullField[T] {
+	if tableErr != nil {
+		return nullField[T]{expr: &errNode{err: tableErr}}
+	}
+	if isNilNode(col) || col.Name() == "" {
+		return nullField[T]{expr: &errNode{err: ErrNilOperand}}
+	}
+	return nullField[T]{
+		expr: qualifiedSubqueryColNode(qualifier, col.Name(), col),
+		name: col.Name(),
+	}
+}
+
+func qualifiedTableColumn[T any](qualifier string, tableErr error, name string) Field[T] {
+	if tableErr != nil {
+		return field[T]{expr: &errNode{err: tableErr}}
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return field[T]{expr: &errNode{err: ErrInvalidAlias}}
+	}
+	return field[T]{
+		expr: &columnNode{qualifier: qualifier, name: trimmed, aliased: true},
+		name: trimmed,
+	}
+}
+
+func qualifiedTableNullColumn[T any](qualifier string, tableErr error, name string) NullField[T] {
+	if tableErr != nil {
+		return nullField[T]{expr: &errNode{err: tableErr}}
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nullField[T]{expr: &errNode{err: ErrInvalidAlias}}
+	}
+	return nullField[T]{
+		expr: &columnNode{qualifier: qualifier, name: trimmed, aliased: true},
+		name: trimmed,
+	}
+}
+
 // AsCTE is a shorthand for NameCTE(name).As(query).
 func AsCTE(name string, query Subquery) CTE {
 	return NameCTE(name).As(query)
@@ -144,60 +235,22 @@ func (c CTE) NotMaterialized() CTE {
 
 // Field returns a typed Field[T] referencing col's output name on this CTE.
 func (c CTE) Field[T any](col Field[T]) Field[T] {
-	if c.err != nil {
-		return field[T]{expr: &errNode{err: c.err}}
-	}
-	if isNilNode(col) || col.Name() == "" {
-		return field[T]{expr: &errNode{err: ErrNilOperand}}
-	}
-	return field[T]{
-		expr: qualifiedSubqueryColNode(c.Qualifier(), col.Name(), col),
-		name: col.Name(),
-	}
+	return qualifiedTableField[T](c.Qualifier(), c.err, col)
 }
 
 // NullField returns a typed NullField[T] referencing col's output name on this CTE.
 func (c CTE) NullField[T any](col NullField[T]) NullField[T] {
-	if c.err != nil {
-		return nullField[T]{expr: &errNode{err: c.err}}
-	}
-	if isNilNode(col) || col.Name() == "" {
-		return nullField[T]{expr: &errNode{err: ErrNilOperand}}
-	}
-	return nullField[T]{
-		expr: qualifiedSubqueryColNode(c.Qualifier(), col.Name(), col),
-		name: col.Name(),
-	}
+	return qualifiedTableNullField[T](c.Qualifier(), c.err, col)
 }
 
 // Column returns a typed Field[T] referencing an explicit column name on this CTE.
 func (c CTE) Column[T any](name string) Field[T] {
-	if c.err != nil {
-		return field[T]{expr: &errNode{err: c.err}}
-	}
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return field[T]{expr: &errNode{err: ErrInvalidAlias}}
-	}
-	return field[T]{
-		expr: &columnNode{qualifier: c.Qualifier(), name: trimmed, aliased: true},
-		name: trimmed,
-	}
+	return qualifiedTableColumn[T](c.Qualifier(), c.err, name)
 }
 
 // NullColumn returns a typed NullField[T] referencing an explicit column name on this CTE.
 func (c CTE) NullColumn[T any](name string) NullField[T] {
-	if c.err != nil {
-		return nullField[T]{expr: &errNode{err: c.err}}
-	}
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return nullField[T]{expr: &errNode{err: ErrInvalidAlias}}
-	}
-	return nullField[T]{
-		expr: &columnNode{qualifier: c.Qualifier(), name: trimmed, aliased: true},
-		name: trimmed,
-	}
+	return qualifiedTableNullColumn[T](c.Qualifier(), c.err, name)
 }
 
 func (c CTE) render(b *builder) {
@@ -484,58 +537,20 @@ func (d DerivedTable) render(b *builder) {
 
 // Field returns a typed Field[T] referencing col's output name on this derived table.
 func (d DerivedTable) Field[T any](col Field[T]) Field[T] {
-	if d.err != nil {
-		return field[T]{expr: &errNode{err: d.err}}
-	}
-	if isNilNode(col) || col.Name() == "" {
-		return field[T]{expr: &errNode{err: ErrNilOperand}}
-	}
-	return field[T]{
-		expr: qualifiedSubqueryColNode(d.alias, col.Name(), col),
-		name: col.Name(),
-	}
+	return qualifiedTableField[T](d.alias, d.err, col)
 }
 
 // NullField returns a typed NullField[T] referencing col's output name on this derived table.
 func (d DerivedTable) NullField[T any](col NullField[T]) NullField[T] {
-	if d.err != nil {
-		return nullField[T]{expr: &errNode{err: d.err}}
-	}
-	if isNilNode(col) || col.Name() == "" {
-		return nullField[T]{expr: &errNode{err: ErrNilOperand}}
-	}
-	return nullField[T]{
-		expr: qualifiedSubqueryColNode(d.alias, col.Name(), col),
-		name: col.Name(),
-	}
+	return qualifiedTableNullField[T](d.alias, d.err, col)
 }
 
 // Column returns a typed Field[T] referencing an explicit column name on this derived table.
 func (d DerivedTable) Column[T any](name string) Field[T] {
-	if d.err != nil {
-		return field[T]{expr: &errNode{err: d.err}}
-	}
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return field[T]{expr: &errNode{err: ErrInvalidAlias}}
-	}
-	return field[T]{
-		expr: &columnNode{qualifier: d.alias, name: trimmed, aliased: true},
-		name: trimmed,
-	}
+	return qualifiedTableColumn[T](d.alias, d.err, name)
 }
 
 // NullColumn returns a typed NullField[T] referencing an explicit column name on this derived table.
 func (d DerivedTable) NullColumn[T any](name string) NullField[T] {
-	if d.err != nil {
-		return nullField[T]{expr: &errNode{err: d.err}}
-	}
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return nullField[T]{expr: &errNode{err: ErrInvalidAlias}}
-	}
-	return nullField[T]{
-		expr: &columnNode{qualifier: d.alias, name: trimmed, aliased: true},
-		name: trimmed,
-	}
+	return qualifiedTableNullColumn[T](d.alias, d.err, name)
 }

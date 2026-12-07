@@ -227,3 +227,29 @@ results, err := gooq.BatchExec(ctx, conn,
 
 Gotcha: `BatchExec` is not transactional on its own and stops at the first error;
 pass a `*sql.Tx` as the `Querier` (via `WithTx`) when the steps must be atomic.
+
+## Synchronize a table with PostgreSQL 17+ `MERGE INTO`
+
+You want to upsert incoming rows, delete target rows missing from the source,
+and inspect what happened to each row in a single statement.
+
+```go
+results, err := gooq.With(incoming).
+    MergeInto(db.Book).
+    UsingTable(incoming).
+    On(db.Book.Id.EQField(incoming.Field(db.Book.Id))).
+    WhenMatchedThenUpdate(db.Book.Price.SetField(incoming.Field(db.Book.Price))).
+    WhenNotMatchedThenInsert(
+        db.Book.Id.SetField(incoming.Field(db.Book.Id)),
+        db.Book.AuthorId.SetField(incoming.Field(db.Book.AuthorId)),
+        db.Book.Title.SetField(incoming.Field(db.Book.Title)),
+        db.Book.Price.SetField(incoming.Field(db.Book.Price)),
+    ).
+    WhenNotMatchedBySourceThenDelete().
+    Returning2(gooq.MergeAction(), db.Book.Id).
+    Fetch(ctx, qdb)
+```
+
+Gotcha: `MERGE INTO` is PostgreSQL-only (`ErrMergeUnsupported` on SQLite), and
+`WHEN NOT MATCHED BY SOURCE` / `RETURNING` with `MergeAction()` require
+PostgreSQL 17 or newer.

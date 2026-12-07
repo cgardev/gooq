@@ -44,33 +44,54 @@ SELECT "book"."title" AS "book_title" FROM "book"
 
 ## FROM and joins
 
-`From` sets the primary table. Joins are added with `Join`, `InnerJoin`,
-`LeftJoin`, or `RightJoin`, each followed by `On` to supply the join condition.
+`From` sets the primary table (a generated table, `CTE`, or `DerivedTable`).
+gooq supports the full SQL join family:
+
+- `Join` / `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin` — followed by
+  `On(cond)`, `Using(cols...)`, or `OnKey(fk)` (synthesizing the join predicate
+  directly from generated `ForeignKeyMeta`).
+- `CrossJoin(table)` — Cartesian product (`CROSS JOIN`), taking no `ON` clause.
+- `LeftSemiJoin(table).On(cond)` and `LeftAntiJoin(table).On(cond)` —
+  jOOQ-style ergonomic semi- and anti-joins that desugar cleanly to portable
+  `EXISTS` / `NOT EXISTS` predicates without duplicating outer rows.
+- `CrossJoinLateral(derived)`, `InnerJoinLateral(derived).On(cond)`, and
+  `LeftJoinLateral(derived).On(cond)` — PostgreSQL `LATERAL` joins against
+  correlated derived tables (`gooq.ErrLateralUnsupported` on SQLite).
 
 ```go
 query := gooq.Select2(db.Book.Title, db.Author.Name).
     From(db.Book).
-    InnerJoin(db.Author).On(db.Author.Id.EQField(db.Book.AuthorId))
+    InnerJoin(db.Author).OnKey(db.Book.ForeignKeys()[0])
 ```
 
 ```sql
 SELECT "book"."title", "author"."name"
 FROM "book"
-INNER JOIN "author" ON "author"."id" = "book"."author_id"
+INNER JOIN "author" ON "book"."author_id" = "author"."id"
 ```
-
-`Join` is an alias for `InnerJoin`. Multiple joins chain naturally:
 
 ```go
-query := gooq.Select3(db.Book.Title, db.Author.Name, db.Review.Rating).
+// Authors with at least one book (desugars to WHERE EXISTS (...)):
+activeAuthors := gooq.Select2(db.Author.Id, db.Author.Name).
+    From(db.Author).
+    LeftSemiJoin(db.Book).On(db.Book.AuthorId.EQField(db.Author.Id))
+
+// PostgreSQL LATERAL join for the highest-priced book per author:
+topBook := gooq.Select2(db.Book.Title, db.Book.Price).
     From(db.Book).
-    InnerJoin(db.Author).On(db.Author.Id.EQField(db.Book.AuthorId)).
-    LeftJoin(db.Review).On(db.Review.BookId.EQField(db.Book.Id))
+    Where(db.Book.AuthorId.EQField(db.Author.Id)).
+    OrderBy(db.Book.Price.Desc()).
+    Limit(1).
+    AsTable("top_book")
+
+query := gooq.Select3(db.Author.Name, topBook.Field(db.Book.Title), topBook.Field(db.Book.Price)).
+    From(db.Author).
+    InnerJoinLateral(topBook).On(gooq.True())
 ```
 
-A `LeftJoin` may leave right-hand columns null. Project nullable fields (for
-example `Field[sql.Null[string]]`) or map into pointer or `sql.Null[T]` struct
-fields to capture the absent rows.
+A `LeftJoin` or `FullJoin` may leave columns null. Wrap non-nullable columns
+with `gooq.Nullable(col)` or map into pointer / `sql.Null[T]` struct fields to
+capture absent rows safely.
 
 ## WHERE
 
@@ -92,18 +113,24 @@ To build nested boolean logic, combine conditions with the free functions `And`,
 `Or`, and `Not` before passing them to `Where`. See
 [Expressions](/gooq/reference/expressions/) for details.
 
-## DISTINCT
+## DISTINCT and DISTINCT ON
 
-`Distinct` removes duplicate rows from the result.
+`Distinct` removes duplicate rows from the result. On PostgreSQL, `DistinctOn`
+keeps the first row per distinct expression tuple (`gooq.ErrDistinctOnUnsupported`
+on SQLite):
 
 ```go
-query := gooq.Select1(db.Book.Status).
+// Highest-priced book per author on PostgreSQL:
+query := gooq.Select2(db.Book.AuthorId, db.Book.Title).
+    DistinctOn(db.Book.AuthorId).
     From(db.Book).
-    Distinct()
+    OrderBy(db.Book.AuthorId.Asc(), db.Book.Price.Desc())
 ```
 
 ```sql
-SELECT DISTINCT "book"."status" FROM "book"
+SELECT DISTINCT ON ("book"."author_id") "book"."author_id", "book"."title"
+FROM "book"
+ORDER BY "book"."author_id" ASC, "book"."price" DESC
 ```
 
 ## GROUP BY and HAVING
@@ -158,29 +185,60 @@ FROM "book"
 ORDER BY "book"."published_at" DESC NULLS LAST
 ```
 
-## LIMIT and OFFSET
+## LIMIT, OFFSET, keyset pagination (`Seek`), and `WITH TIES`
 
-`Limit` and `Offset` both take an `int64`. Combine them for pagination.
+`Limit` and `Offset` accept `int64` inline literals. When you want bind
+parameters (for prepared-statement plan reuse) or expression bounds, use
+`LimitParam`, `OffsetParam`, or `LimitField`:
 
 ```go
-const pageSize = int64(20)
-page := int64(2)
-
 query := gooq.Select2(db.Book.Id, db.Book.Title).
     From(db.Book).
     OrderBy(db.Book.CreatedAt.Desc()).
-    Limit(pageSize).
-    Offset((page - 1) * pageSize)
+    LimitParam(20).
+    OffsetParam(40)
 ```
 
-```sql
-SELECT "book"."id", "book"."title"
-FROM "book"
-ORDER BY "book"."created_at" DESC
-LIMIT 20 OFFSET 20
+### Keyset pagination (`OrderBy1..4` + `Seek` / `SeekBefore`)
+
+For deep pagination without `OFFSET` drift, use typed `OrderBy1` through
+`OrderBy4` with `gooq.Asc(field)` / `gooq.Desc(field)`, followed by `Seek(...)`
+or `SeekBefore(...)` with the cursor values from the last fetched row:
+
+```go
+page, err := gooq.Select2(db.Book.Price, db.Book.Id).
+    From(db.Book).
+    OrderBy2(gooq.Desc(db.Book.Price), gooq.Asc(db.Book.Id)).
+    Seek(lastPrice, lastID).
+    LimitParam(20).
+    Fetch(ctx, qdb)
 ```
 
-LIMIT and OFFSET are rendered as inline integers, not bind parameters.
+- When every ordering term shares the same direction (all `ASC` or all `DESC`),
+  `Seek` emits a compact SQL row-value tuple comparison such as
+  `("book"."price", "book"."id") > ($1, $2)`.
+- When directions are mixed (for example `price DESC, id ASC`), `Seek` expands
+  the exact lexicographic disjunctive predicate automatically.
+
+### Row-value tuples (`Row2..4`)
+
+Construct standalone typed SQL row-value tuples with `Row2`, `Row3`, or `Row4`
+for `EQ`, `NE`, `GT`, `GE`, `LT`, `LE`, `*Row` tuple comparisons, and `In` /
+`NotIn`:
+
+```go
+cursor := gooq.Row2(db.Book.Price, db.Book.Id)
+query := gooq.Select1(db.Book.Title).
+    From(db.Book).
+    Where(cursor.GT(29.50, lastID))
+```
+
+### `FETCH FIRST ... WITH TIES`
+
+On PostgreSQL, append `.WithTies()` after `Limit` or `LimitParam` to emit
+`FETCH FIRST ... ROWS WITH TIES` (including every row that ties with the last
+row of the page under `ORDER BY`). SQLite returns `gooq.ErrWithTiesUnsupported`;
+calling `WithTies` without a limit returns `gooq.ErrWithTiesRequiresLimit`.
 
 ## Row locking
 
