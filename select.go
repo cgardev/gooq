@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"iter"
+	"strings"
 )
 
 // Statement is any SQL statement that renders SQL and bind arguments. Every
@@ -71,14 +72,21 @@ type SelectOrderByStep[R any] struct {
 	SelectLimitStep[R]
 }
 
-// SelectHavingStep allows a HAVING clause after GROUP BY.
-type SelectHavingStep[R any] struct {
+// SelectWindowStep allows named WINDOW clauses after HAVING (or GROUP BY /
+// WHERE / FROM) and before ORDER BY.
+type SelectWindowStep[R any] struct {
 	SelectOrderByStep[R]
 }
 
-// SelectGroupByStep allows a GROUP BY clause or skipping to ORDER BY and limit.
+// SelectHavingStep allows a HAVING clause after GROUP BY.
+type SelectHavingStep[R any] struct {
+	SelectWindowStep[R]
+}
+
+// SelectGroupByStep allows a GROUP BY clause or skipping to WINDOW, ORDER BY,
+// and limit.
 type SelectGroupByStep[R any] struct {
-	SelectOrderByStep[R]
+	SelectWindowStep[R]
 }
 
 // SelectConditionStep allows extending the WHERE predicate with AND/OR.
@@ -123,11 +131,14 @@ func wrapLimit[R any](b *selectBuilder[R]) SelectLimitStep[R] {
 func wrapOrderBy[R any](b *selectBuilder[R]) SelectOrderByStep[R] {
 	return SelectOrderByStep[R]{SelectLimitStep: wrapLimit(b)}
 }
+func wrapWindow[R any](b *selectBuilder[R]) SelectWindowStep[R] {
+	return SelectWindowStep[R]{SelectOrderByStep: wrapOrderBy(b)}
+}
 func wrapHaving[R any](b *selectBuilder[R]) SelectHavingStep[R] {
-	return SelectHavingStep[R]{SelectOrderByStep: wrapOrderBy(b)}
+	return SelectHavingStep[R]{SelectWindowStep: wrapWindow(b)}
 }
 func wrapGroupBy[R any](b *selectBuilder[R]) SelectGroupByStep[R] {
-	return SelectGroupByStep[R]{SelectOrderByStep: wrapOrderBy(b)}
+	return SelectGroupByStep[R]{SelectWindowStep: wrapWindow(b)}
 }
 func wrapCondition[R any](b *selectBuilder[R]) SelectConditionStep[R] {
 	return SelectConditionStep[R]{SelectGroupByStep: wrapGroupBy(b)}
@@ -306,8 +317,14 @@ func (s SelectGroupByStep[R]) GroupBy(fields ...AnyField) SelectHavingStep[R] {
 }
 
 // Having sets the HAVING predicate after GROUP BY.
-func (s SelectHavingStep[R]) Having(c Condition) SelectOrderByStep[R] {
-	return wrapOrderBy(s.builder().having(c))
+func (s SelectHavingStep[R]) Having(c Condition) SelectWindowStep[R] {
+	return wrapWindow(s.builder().having(c))
+}
+
+// Window declares a named window specification ("WINDOW name AS (...)")
+// referenceable via OverName(name) in the projection or ORDER BY.
+func (s SelectWindowStep[R]) Window(name string, spec WindowSpec) SelectWindowStep[R] {
+	return wrapWindow(s.builder().window(name, spec))
 }
 
 // OrderBy adds one or more ORDER BY terms.
@@ -334,6 +351,7 @@ type selectStmt struct {
 	where      node
 	groupBy    []node
 	having     node
+	windows    []windowDef
 	orderBy    []node
 	limit      *int64
 	offset     *int64
@@ -349,6 +367,12 @@ func (s *selectStmt) clone() *selectStmt {
 	cp := *s
 	cp.projection = append([]node(nil), s.projection...)
 	cp.groupBy = append([]node(nil), s.groupBy...)
+	if len(s.windows) > 0 {
+		cp.windows = make([]windowDef, len(s.windows))
+		for i, w := range s.windows {
+			cp.windows[i] = windowDef{name: w.name, spec: w.spec.clone()}
+		}
+	}
 	cp.orderBy = append([]node(nil), s.orderBy...)
 	if len(s.joins) > 0 {
 		cp.joins = make([]*joinClause, len(s.joins))
@@ -400,6 +424,18 @@ func (s *selectStmt) render(b *builder) {
 	if s.having != nil {
 		b.writeString(" HAVING ")
 		s.having.render(b)
+	}
+	if len(s.windows) > 0 {
+		b.writeString(" WINDOW ")
+		for i, w := range s.windows {
+			if i > 0 {
+				b.writeString(", ")
+			}
+			b.writeIdentifier(w.name)
+			b.writeString(" AS (")
+			w.spec.renderBody(b)
+			b.writeString(")")
+		}
 	}
 	renderQueryTail(b, s.orderBy, s.limit, s.offset, s.lockMode, s.skipLocked)
 }
@@ -543,6 +579,16 @@ func (s *selectBuilder[R]) having(c Condition) *selectBuilder[R] {
 		return cp
 	}
 	cp.stmt.having = c
+	return cp
+}
+
+func (s *selectBuilder[R]) window(name string, spec WindowSpec) *selectBuilder[R] {
+	cp := s.clone()
+	if strings.TrimSpace(name) == "" {
+		cp.recordErr(ErrInvalidWindowName)
+		return cp
+	}
+	cp.stmt.windows = append(cp.stmt.windows, windowDef{name: name, spec: spec.spec.clone()})
 	return cp
 }
 

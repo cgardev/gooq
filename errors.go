@@ -118,3 +118,15 @@ var ErrSerializationFailure = errors.New("gooq: serialization failure")
 // ErrDeadlock is returned when the database reports a deadlock (PostgreSQL
 // 40P01).
 var ErrDeadlock = errors.New("gooq: deadlock detected")
+
+// ErrWithinGroupUnsupported is recorded when a WITHIN GROUP ordered-set
+// aggregate is rendered for a dialect that does not support it (SQLite).
+var ErrWithinGroupUnsupported = errors.New("gooq: WITHIN GROUP ordered-set aggregates are not supported by this dialect")
+
+// ErrInvalidFrameBound is recorded when a window frame bound has a negative
+// offset or is an uninitialized zero FrameBound.
+var ErrInvalidFrameBound = errors.New("gooq: window frame bound must be valid and non-negative")
+
+// ErrInvalidWindowName is recorded when a named WINDOW clause or OVER window
+// reference receives an empty window name.
+var ErrInvalidWindowName = errors.New("gooq: window name must not be empty")
