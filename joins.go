@@ -37,10 +37,13 @@ func (s *selectStmt) effectiveWhere() node {
 	for _, sa := range s.semiAnti {
 		acc = combineBool(acc, "AND", newCondition(&semiAntiExistsNode{join: sa}))
 	}
-	if s.where == nil {
-		return acc
+	if s.where != nil {
+		acc = combineBool(acc, "AND", newCondition(s.where))
 	}
-	return combineBool(acc, "AND", newCondition(s.where))
+	if s.seekCond != nil {
+		acc = combineBool(acc, "AND", newCondition(s.seekCond))
+	}
+	return acc
 }
 
 // SelectSemiAntiOnStep requires an ON predicate for LeftSemiJoin or LeftAntiJoin.

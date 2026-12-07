@@ -3,14 +3,17 @@ package gooq
 // setOpStmt renders "left OP right" for a set operation, followed by any
 // compound-level ORDER BY, LIMIT, or OFFSET clauses.
 type setOpStmt struct {
-	with    *withClause
-	op      string
-	left    node
-	right   node
-	orderBy []node
-	limit   *int64
-	offset  *int64
-	err     error
+	with       *withClause
+	op         string
+	left       node
+	right      node
+	orderBy    []node
+	limit      *int64
+	limitNode  node
+	offset     *int64
+	offsetNode node
+	withTies   bool
+	err        error
 }
 
 func (s *setOpStmt) clone() *setOpStmt {
@@ -26,7 +29,7 @@ func (s *setOpStmt) clone() *setOpStmt {
 func setOpArmNeedsWrap(arm node) bool {
 	switch a := arm.(type) {
 	case *selectStmt:
-		return a.with != nil || len(a.orderBy) > 0 || a.limit != nil || a.offset != nil || a.lockMode != ""
+		return a.with != nil || len(a.orderBy) > 0 || a.limit != nil || a.limitNode != nil || a.offset != nil || a.offsetNode != nil || a.withTies || a.lockMode != ""
 	case *setOpStmt:
 		return true
 	default:
@@ -58,7 +61,7 @@ func (s *setOpStmt) render(b *builder) {
 		renderList(b, s.orderBy)
 		b.unqualifiedCols = prev
 	}
-	b.dialect.renderLimit(b, s.limit, s.offset)
+	renderPagination(b, s.limit, s.limitNode, s.offset, s.offsetNode, s.withTies)
 }
 
 func (s *selectBuilder[R]) combineSetOp(op string, other SelectQuery[R]) *selectBuilder[R] {

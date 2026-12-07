@@ -356,12 +356,16 @@ type selectStmt struct {
 	joins      []*joinClause
 	semiAnti   []semiAntiJoin
 	where      node
+	seekCond   node
 	groupBy    []node
 	having     node
 	windows    []windowDef
 	orderBy    []node
 	limit      *int64
+	limitNode  node
 	offset     *int64
+	offsetNode node
+	withTies   bool
 	lockMode   string
 	skipLocked bool
 	err        error
@@ -395,12 +399,12 @@ func (s *selectStmt) clone() *selectStmt {
 	return &cp
 }
 
-func renderQueryTail(b *builder, orderBy []node, limit, offset *int64, lockMode string, skipLocked bool) {
+func renderQueryTail(b *builder, orderBy []node, limit *int64, limitNode node, offset *int64, offsetNode node, withTies bool, lockMode string, skipLocked bool) {
 	if len(orderBy) > 0 {
 		b.writeString(" ORDER BY ")
 		renderList(b, orderBy)
 	}
-	b.dialect.renderLimit(b, limit, offset)
+	renderPagination(b, limit, limitNode, offset, offsetNode, withTies)
 	b.dialect.renderLock(b, lockMode, skipLocked)
 }
 
@@ -457,7 +461,7 @@ func (s *selectStmt) render(b *builder) {
 			b.writeString(")")
 		}
 	}
-	renderQueryTail(b, s.orderBy, s.limit, s.offset, s.lockMode, s.skipLocked)
+	renderQueryTail(b, s.orderBy, s.limit, s.limitNode, s.offset, s.offsetNode, s.withTies, s.lockMode, s.skipLocked)
 }
 
 // joinClause is a single JOIN node.
@@ -659,9 +663,11 @@ func (s *selectBuilder[R]) limit(n int64) *selectBuilder[R] {
 	v := n
 	if cp.setOp != nil {
 		cp.setOp.limit = &v
+		cp.setOp.limitNode = nil
 		return cp
 	}
 	cp.stmt.limit = &v
+	cp.stmt.limitNode = nil
 	return cp
 }
 
@@ -670,9 +676,11 @@ func (s *selectBuilder[R]) offset(n int64) *selectBuilder[R] {
 	v := n
 	if cp.setOp != nil {
 		cp.setOp.offset = &v
+		cp.setOp.offsetNode = nil
 		return cp
 	}
 	cp.stmt.offset = &v
+	cp.stmt.offsetNode = nil
 	return cp
 }
 

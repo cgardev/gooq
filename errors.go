@@ -174,3 +174,10 @@ var ErrDistinctOnUnsupported = errors.New("gooq: SELECT DISTINCT ON is not suppo
 // ErrInvalidForeignKey is recorded when OnKey receives empty or mismatched
 // ForeignKeyMeta.
 var ErrInvalidForeignKey = errors.New("gooq: foreign key metadata must have non-empty matching columns and RefTable")
+
+// ErrWithTiesUnsupported is recorded when FETCH FIRST ... WITH TIES is rendered
+// for a dialect that does not support it (SQLite).
+var ErrWithTiesUnsupported = errors.New("gooq: FETCH FIRST ... WITH TIES is not supported by this dialect")
+
+// ErrWithTiesRequiresLimit is recorded when WithTies is used without a LIMIT.
+var ErrWithTiesRequiresLimit = errors.New("gooq: WithTies requires a LIMIT clause")
