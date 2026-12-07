@@ -258,3 +258,62 @@ SELECT "book"."title" FROM "book" WHERE "book"."status" = $2
 
 Gotcha: both sides must project the same column count and types; use `UnionAll`
 when you want to keep duplicates.
+
+## Keyset pagination with `OrderBy2` and `Seek`
+
+You want stable, index-friendly pagination without `OFFSET` drift on large
+tables.
+
+```go
+page, err := gooq.Select2(db.Book.Price, db.Book.Id).
+    From(db.Book).
+    OrderBy2(gooq.Desc(db.Book.Price), gooq.Asc(db.Book.Id)).
+    Seek(lastPrice, lastID).
+    LimitParam(20).
+    Fetch(ctx, qdb)
+```
+
+Gotcha: `OrderBy1..4` locks the cursor argument types at compile time and
+automatically expands mixed `DESC`/`ASC` orderings into the exact lexicographic
+SQL predicate.
+
+## Recursive CTE for hierarchies or sequences
+
+You want to walk a tree or generate a sequence using `WITH RECURSIVE`.
+
+```go
+numsDef := gooq.NameCTE("nums").Columns("n")
+n := gooq.NewNumericField[int64](gooq.NewTable("nums"), "n")
+
+nums := numsDef.As(
+    gooq.Select1(gooq.CastType(gooq.Val(int64(1)), gooq.SQLInt8)).
+        UnionAll(
+            gooq.Select1(n.Add(1)).
+                From(numsDef).
+                Where(n.LT(10)),
+        ),
+)
+
+rows, err := gooq.WithRecursive(nums).
+    Select1(nums.Column[int64]("n")).
+    From(nums).
+    Fetch(ctx, qdb)
+```
+
+Gotcha: reference `numsDef` (the `CTENameStep`) inside the recursive step before
+completing the CTE with `.As(...)`.
+
+## Inspect a query execution plan with `Explain`
+
+You want to check index usage across PostgreSQL and SQLite without writing raw
+SQL strings.
+
+```go
+lines, err := gooq.Explain(
+    gooq.Select1(db.Book.Title).From(db.Book).Where(db.Book.Price.GT(30.0)),
+).FetchPlan(ctx, qdb)
+```
+
+Gotcha: on PostgreSQL you can chain `.Analyze().Buffers().Format(gooq.ExplainJSON)`;
+on SQLite `FetchPlan` automatically extracts the `detail` column from
+`EXPLAIN QUERY PLAN`.

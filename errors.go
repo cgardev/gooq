@@ -155,3 +155,55 @@ var ErrDistinctAggUnsupported = errors.New("gooq: multi-argument DISTINCT aggreg
 // intra-aggregate ORDER BY, or WITHIN GROUP is combined with an OVER window
 // clause, which SQL forbids.
 var ErrWindowAggModifierUnsupported = errors.New("gooq: windowed aggregates cannot use DISTINCT, intra-aggregate ORDER BY, or WITHIN GROUP")
+
+// ErrInvalidAlias is recorded when a CTE name, derived table alias, or column
+// alias required by SQL grammar is empty.
+var ErrInvalidAlias = errors.New("gooq: alias or CTE name must not be empty")
+
+// ErrEmptyWith is recorded when a WITH clause is built with no CTEs.
+var ErrEmptyWith = errors.New("gooq: WITH clause requires at least one CTE")
+
+// ErrLateralUnsupported is recorded when a LATERAL join is rendered for a
+// dialect that does not support it (SQLite).
+var ErrLateralUnsupported = errors.New("gooq: LATERAL joins are not supported by this dialect")
+
+// ErrDistinctOnUnsupported is recorded when SELECT DISTINCT ON is rendered for
+// a dialect that does not support it (SQLite).
+var ErrDistinctOnUnsupported = errors.New("gooq: SELECT DISTINCT ON is not supported by this dialect")
+
+// ErrInvalidForeignKey is recorded when OnKey receives empty or mismatched
+// ForeignKeyMeta.
+var ErrInvalidForeignKey = errors.New("gooq: foreign key metadata must have non-empty matching columns and RefTable")
+
+// ErrWithTiesUnsupported is recorded when FETCH FIRST ... WITH TIES is rendered
+// for a dialect that does not support it (SQLite).
+var ErrWithTiesUnsupported = errors.New("gooq: FETCH FIRST ... WITH TIES is not supported by this dialect")
+
+// ErrWithTiesRequiresLimit is recorded when WithTies is used without a LIMIT.
+var ErrWithTiesRequiresLimit = errors.New("gooq: WithTies requires a LIMIT clause")
+
+// ErrTruncateOptionUnsupported is recorded when PostgreSQL-only TRUNCATE options
+// (Cascade, Restrict, RestartIdentity, ContinueIdentity) are rendered for a
+// dialect that does not support TRUNCATE (SQLite).
+var ErrTruncateOptionUnsupported = errors.New("gooq: TRUNCATE options are not supported by this dialect")
+
+// ErrExplainOptionUnsupported is recorded when PostgreSQL-only EXPLAIN options
+// (Analyze, Buffers, Costs, or a non-TEXT Format) are rendered for a dialect
+// that does not support them (SQLite), or when an unrecognized ExplainFormat
+// is supplied.
+var ErrExplainOptionUnsupported = errors.New("gooq: EXPLAIN option is not supported by this dialect")
+
+// ErrMergeUnsupported is recorded when MERGE INTO is rendered for a dialect
+// that does not support it (SQLite).
+var ErrMergeUnsupported = errors.New("gooq: MERGE INTO is not supported by this dialect")
+
+// ErrEmptyMerge is recorded when a MERGE statement has no WHEN clauses.
+var ErrEmptyMerge = errors.New("gooq: MERGE statement requires at least one WHEN clause")
+
+// ErrNonWritableTable is recorded when a CTE or DerivedTable is passed as the
+// target of a write statement (INSERT, UPDATE, DELETE, MERGE, or TRUNCATE).
+var ErrNonWritableTable = errors.New("gooq: CTE or derived table cannot be used as a write target")
+
+// ErrWithTiesRequiresOrderBy is recorded when WithTies is used without an
+// ORDER BY clause.
+var ErrWithTiesRequiresOrderBy = errors.New("gooq: WithTies requires an ORDER BY clause")

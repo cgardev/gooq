@@ -7,6 +7,9 @@ package gooq
 type ForeignKeyMeta struct {
 	// Name is the constraint name as stored in the database catalog.
 	Name string
+	// Table is the optional unqualified name of the local table that declares
+	// the foreign key, used by OnKey to disambiguate multi-table join chains.
+	Table string
 	// Columns are the local column names that participate in the foreign key,
 	// in the order they appear in the constraint definition.
 	Columns []string

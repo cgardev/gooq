@@ -12,12 +12,12 @@ Choose a dialect in one of three ways (ordered from highest to lowest
 precedence):
 
 1. Explicit `.Using(d)` on a statement (or `.SQLFor(d)` for rendering only).
-2. The dialect configured on `*gooq.DB` (`gooq.NewDB(conn, gooq.SQLite())`),
+2. The dialect configured on `*gooq.DB` (`gooq.New(conn, gooq.SQLite())`),
    which propagates automatically to every statement executed through it.
 3. The default dialect (`gooq.Postgres()`).
 
 ```go
-qdb := gooq.NewDB(sqliteConn, gooq.SQLite())
+qdb := gooq.New(sqliteConn, gooq.SQLite())
 // Automatically renders with SQLite "?" placeholders:
 rows, err := gooq.Select1(db.Book.Id).From(db.Book).Fetch(ctx, qdb)
 ```
@@ -53,6 +53,15 @@ sentinel error rather than emitting invalid SQL:
 | `ForUpdate` / `ForShare` / `SkipLocked` | Native | Omitted (SQLite has no row locks) |
 | `DELETE ... USING` (`UsingTable`) | Native | Omitted |
 | `ILike` | `ILIKE` | `LIKE` |
+| CTEs (`With`, `WithRecursive`, `Materialized`) & `DerivedTable` (`AsTable`) | Native | Native |
+| `FullJoin`, `CrossJoin`, `Using`, `OnKey`, `LeftSemiJoin`, `LeftAntiJoin` | Native | Native (SQLite 3.39+ for `FULL OUTER JOIN`) |
+| `CrossJoinLateral`, `InnerJoinLateral`, `LeftJoinLateral` | Native | `ErrLateralUnsupported` |
+| `DistinctOn(fields...)` | Native | `ErrDistinctOnUnsupported` |
+| `Row2..4`, `OrderBy1..4` + `Seek` / `SeekBefore`, `LimitParam` / `OffsetParam` | Native | Native |
+| `WithTies()` (`FETCH FIRST ... WITH TIES`) | Native | `ErrWithTiesUnsupported` |
+| `Truncate(table)` | `TRUNCATE TABLE` (+ options) | `DELETE FROM` (PG options return `ErrTruncateOptionUnsupported`) |
+| `Explain` / `ExplainAnalyze` + `FetchPlan` | `EXPLAIN (...)` | `EXPLAIN QUERY PLAN` (PG options return `ErrExplainOptionUnsupported`) |
+| `MergeInto` (incl. PG 17+ `BY SOURCE` & `RETURNING` + `MergeAction()`) | Native | `ErrMergeUnsupported` |
 
 ## Drivers are separate from dialects
 

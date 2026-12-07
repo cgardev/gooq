@@ -1,12 +1,13 @@
 ---
 title: Data Modification
-description: INSERT, UPDATE, and DELETE in gooq, including typed ColumnsN, ReturningN, full ON CONFLICT, BatchBind, and chunked BulkInsert.
+description: INSERT, UPDATE, DELETE, PostgreSQL MERGE INTO (including PG 17+ BY SOURCE and RETURNING), TRUNCATE, EXPLAIN, BatchBind, and chunked BulkInsert.
 ---
 
-gooq provides typed builders for `INSERT`, `UPDATE`, and `DELETE`. Each builder
-ends in a terminal method that renders SQL (`SQL`, `SQLFor`, `Using`) or
-executes the statement (`Execute`). Statements with `Returning` or
-`Returning1..6` expose the full fluent fetch surface documented in
+gooq provides typed builders for `INSERT`, `UPDATE`, `DELETE`, `MERGE INTO`,
+`TRUNCATE`, and `EXPLAIN`. Each builder ends in a terminal method that renders
+SQL (`SQL`, `SQLFor`, `Using`) or executes the statement (`Execute`).
+Statements with `Returning` or `Returning1..6` expose the full fluent fetch
+surface documented in
 [Fetching and mapping](/gooq/reference/fetching-and-mapping/).
 
 ## INSERT
@@ -168,3 +169,71 @@ _, err := gooq.BulkInsert(
 
 None of the batch helpers start a transaction automatically; wrap them in
 `qdb.Tx` or `gooq.WithTx` when atomicity is required.
+
+## MERGE INTO (PostgreSQL 15+ / 17+ / 18)
+
+`MergeInto(target)` (or `With(cte).MergeInto(target)`) builds a PostgreSQL
+`MERGE INTO` statement with `.UsingTable(source)` or `.UsingQuery(sub, alias)`
+and `.On(cond)`, followed by any sequence of `WHEN` clauses:
+
+- **Matched:** `WhenMatchedThenUpdate`, `WhenMatchedAndThenUpdate`,
+  `WhenMatchedThenDelete`, `WhenMatchedAndThenDelete`, `WhenMatchedThenDoNothing`,
+  `WhenMatchedAndThenDoNothing`.
+- **Not matched (by target):** `WhenNotMatchedThenInsert`,
+  `WhenNotMatchedAndThenInsert`, `WhenNotMatchedThenInsertValues`,
+  `WhenNotMatchedAndThenInsertValues`, `WhenNotMatchedThenDoNothing`,
+  `WhenNotMatchedAndThenDoNothing`.
+- **Not matched by source (PostgreSQL 17+):**
+  `WhenNotMatchedBySourceThenDelete`, `WhenNotMatchedBySourceAndThenDelete`,
+  `WhenNotMatchedBySourceThenUpdate`, `WhenNotMatchedBySourceAndThenUpdate`,
+  `WhenNotMatchedBySourceThenDoNothing`, `WhenNotMatchedBySourceAndThenDoNothing`.
+- **`RETURNING` + `MergeAction()` (PostgreSQL 17+):** `Returning` and
+  `Returning1..6` preserve table qualifiers to avoid ambiguity between target
+  and source columns, and `gooq.MergeAction()` projects `merge_action()`
+  (`"INSERT"`, `"UPDATE"`, or `"DELETE"`).
+
+```go
+results, err := gooq.With(incoming).
+	MergeInto(db.Book).
+	UsingTable(incoming).
+	On(db.Book.Id.EQField(incoming.Field(db.Book.Id))).
+	WhenMatchedThenUpdate(db.Book.Price.SetField(incoming.Field(db.Book.Price))).
+	WhenNotMatchedThenInsert(
+		db.Book.Id.SetField(incoming.Field(db.Book.Id)),
+		db.Book.AuthorId.SetField(incoming.Field(db.Book.AuthorId)),
+		db.Book.Title.SetField(incoming.Field(db.Book.Title)),
+		db.Book.Price.SetField(incoming.Field(db.Book.Price)),
+	).
+	WhenNotMatchedBySourceThenDelete().
+	Returning2(gooq.MergeAction(), db.Book.Id).
+	Fetch(ctx, qdb)
+```
+
+Rendering `MERGE` for SQLite returns `gooq.ErrMergeUnsupported`; omitting all
+`WHEN` clauses returns `gooq.ErrEmptyMerge`.
+
+## TRUNCATE
+
+`Truncate(table)` renders `TRUNCATE TABLE "table"` on PostgreSQL (with optional
+`.RestartIdentity()`, `.ContinueIdentity()`, `.Cascade()`, `.Restrict()`) and
+`DELETE FROM "table"` on SQLite (returning `gooq.ErrTruncateOptionUnsupported`
+if PostgreSQL-only options are set):
+
+```go
+_, err := gooq.Truncate(db.Review).RestartIdentity().Cascade().Execute(ctx, qdb)
+```
+
+## EXPLAIN and EXPLAIN ANALYZE
+
+`Explain(stmt)` and `ExplainAnalyze(stmt)` wrap any `Statement` in `EXPLAIN`
+(PostgreSQL, with `.Analyze()`, `.Buffers()`, `.Costs(bool)`, and
+`.Format(gooq.ExplainText | ExplainJSON | ExplainYAML | ExplainXML)`) or
+`EXPLAIN QUERY PLAN` (SQLite). Call `.FetchPlan(ctx, qdb)` to retrieve the
+plan lines portably across both dialects:
+
+```go
+lines, err := gooq.ExplainAnalyze(query).
+	Buffers().
+	Format(gooq.ExplainJSON).
+	FetchPlan(ctx, qdb)
+```

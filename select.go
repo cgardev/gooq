@@ -170,7 +170,8 @@ func (s SelectFinalStep[R]) builder() *selectBuilder[R] {
 
 func (s SelectFinalStep[R]) selectCore() *selectBuilder[R] { return s.b }
 
-func (s SelectFinalStep[R]) boundDialect() Dialect { return s.builder().dialect }
+func (s SelectFinalStep[R]) boundDialect() Dialect   { return s.builder().dialect }
+func (s SelectFinalStep[R]) isDialectExplicit() bool { return s.builder().dialectExplicit }
 
 func (s SelectFinalStep[R]) projectionFields() []node    { return s.builder().projectionFields() }
 func (s SelectFinalStep[R]) render(b *builder)           { s.builder().render(b) }
@@ -348,17 +349,23 @@ func (s SelectLimitStep[R]) Offset(n int64) SelectLimitStep[R] {
 
 // selectStmt is the SELECT abstract syntax tree node.
 type selectStmt struct {
+	with       *withClause
 	distinct   bool
+	distinctOn []node
 	projection []node
 	from       node
 	joins      []*joinClause
 	where      node
+	seeks      []seekClause
 	groupBy    []node
 	having     node
 	windows    []windowDef
 	orderBy    []node
 	limit      *int64
+	limitNode  node
 	offset     *int64
+	offsetNode node
+	withTies   bool
 	lockMode   string
 	skipLocked bool
 	err        error
@@ -369,7 +376,18 @@ func (s *selectStmt) clone() *selectStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
+	cp.distinctOn = append([]node(nil), s.distinctOn...)
 	cp.projection = append([]node(nil), s.projection...)
+	if len(s.seeks) > 0 {
+		cp.seeks = make([]seekClause, len(s.seeks))
+		for i, sc := range s.seeks {
+			cp.seeks[i] = seekClause{
+				specs:    append([]seekSpec(nil), sc.specs...),
+				backward: sc.backward,
+			}
+		}
+	}
 	cp.groupBy = append([]node(nil), s.groupBy...)
 	if len(s.windows) > 0 {
 		cp.windows = make([]windowDef, len(s.windows))
@@ -382,18 +400,19 @@ func (s *selectStmt) clone() *selectStmt {
 		cp.joins = make([]*joinClause, len(s.joins))
 		for i, j := range s.joins {
 			jc := *j
+			jc.usingCols = append([]string(nil), j.usingCols...)
 			cp.joins[i] = &jc
 		}
 	}
 	return &cp
 }
 
-func renderQueryTail(b *builder, orderBy []node, limit, offset *int64, lockMode string, skipLocked bool) {
+func renderQueryTail(b *builder, orderBy []node, limit *int64, limitNode node, offset *int64, offsetNode node, withTies bool, lockMode string, skipLocked bool) {
 	if len(orderBy) > 0 {
 		b.writeString(" ORDER BY ")
 		renderList(b, orderBy)
 	}
-	b.dialect.renderLimit(b, limit, offset)
+	renderPagination(b, limit, limitNode, offset, offsetNode, withTies, len(orderBy) > 0)
 	b.dialect.renderLock(b, lockMode, skipLocked)
 }
 
@@ -402,30 +421,55 @@ func (s *selectStmt) render(b *builder) {
 		b.setError(s.err)
 		return
 	}
+	if len(s.distinctOn) > 0 && len(s.seeks) > 0 {
+		s.renderDistinctOnSeek(b)
+		return
+	}
+	if s.with != nil {
+		s.with.render(b)
+	}
 	b.writeString("SELECT ")
-	if s.distinct {
+	if len(s.distinctOn) > 0 {
+		if b.dialect.Name() == "sqlite" {
+			b.setError(ErrDistinctOnUnsupported)
+			return
+		}
+		b.writeString("DISTINCT ON (")
+		renderList(b, s.distinctOn)
+		b.writeString(") ")
+	} else if s.distinct {
 		b.writeString("DISTINCT ")
 	}
 	renderProjectionList(b, s.projection)
 
-	if s.from != nil {
-		b.writeString(" FROM ")
-		s.from.render(b)
-	}
-	for _, j := range s.joins {
-		j.render(b)
+	whereSemi := renderFromAndJoins(b, s.from, s.joins)
+
+	seekInHaving := s.seekBelongsInHaving()
+	var effWhere node
+	for _, sa := range whereSemi {
+		effWhere = combineBool(effWhere, "AND", newCondition(sa))
 	}
 	if s.where != nil {
+		effWhere = combineBool(effWhere, "AND", newCondition(s.where))
+	}
+	if !seekInHaving {
+		effWhere = combineSeekClauses(effWhere, s.seeks)
+	}
+	if effWhere != nil {
 		b.writeString(" WHERE ")
-		s.where.render(b)
+		effWhere.render(b)
 	}
 	if len(s.groupBy) > 0 {
 		b.writeString(" GROUP BY ")
 		renderList(b, s.groupBy)
 	}
-	if s.having != nil {
+	effHaving := s.having
+	if seekInHaving {
+		effHaving = combineSeekClauses(effHaving, s.seeks)
+	}
+	if effHaving != nil {
 		b.writeString(" HAVING ")
-		s.having.render(b)
+		effHaving.render(b)
 	}
 	if len(s.windows) > 0 {
 		b.writeString(" WINDOW ")
@@ -439,29 +483,53 @@ func (s *selectStmt) render(b *builder) {
 			b.writeString(")")
 		}
 	}
-	renderQueryTail(b, s.orderBy, s.limit, s.offset, s.lockMode, s.skipLocked)
+	renderQueryTail(b, s.orderBy, s.limit, s.limitNode, s.offset, s.offsetNode, s.withTies, s.lockMode, s.skipLocked)
 }
 
 // joinClause is a single JOIN node.
 type joinClause struct {
-	kind string
-	tbl  node
-	on   node
+	kind      string
+	tbl       node
+	on        node
+	usingCols []string
+	noCond    bool
+	lateral   bool
 }
 
 func (j *joinClause) render(b *builder) {
+	if j.lateral && b.dialect.Name() == "sqlite" {
+		b.setError(ErrLateralUnsupported)
+		return
+	}
 	if isNilNode(j.tbl) {
 		b.setError(ErrNilTable)
+		return
+	}
+	b.writeString(" ")
+	b.writeString(j.kind)
+	b.writeString(" ")
+	if j.lateral {
+		b.writeString("LATERAL ")
+	}
+	j.tbl.render(b)
+	if j.noCond {
+		return
+	}
+	if len(j.usingCols) > 0 {
+		b.writeString(" USING (")
+		for i, col := range j.usingCols {
+			if i > 0 {
+				b.writeString(", ")
+			}
+			b.writeIdentifier(col)
+		}
+		b.writeString(")")
 		return
 	}
 	if isNilNode(j.on) {
 		b.setError(ErrNilOperand)
 		return
 	}
-	b.writeString(" ")
-	b.writeString(j.kind)
-	b.writeString(" ")
-	j.tbl.render(b)
 	b.writeString(" ON ")
 	j.on.render(b)
 }
@@ -617,9 +685,11 @@ func (s *selectBuilder[R]) limit(n int64) *selectBuilder[R] {
 	v := n
 	if cp.setOp != nil {
 		cp.setOp.limit = &v
+		cp.setOp.limitNode = nil
 		return cp
 	}
 	cp.stmt.limit = &v
+	cp.stmt.limitNode = nil
 	return cp
 }
 
@@ -628,9 +698,11 @@ func (s *selectBuilder[R]) offset(n int64) *selectBuilder[R] {
 	v := n
 	if cp.setOp != nil {
 		cp.setOp.offset = &v
+		cp.setOp.offsetNode = nil
 		return cp
 	}
 	cp.stmt.offset = &v
+	cp.stmt.offsetNode = nil
 	return cp
 }
 

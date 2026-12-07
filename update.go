@@ -7,11 +7,11 @@ import (
 
 // updateStmt is the UPDATE abstract syntax tree node.
 type updateStmt struct {
+	with        *withClause
 	tableSchema string
 	tableName   string
 	assignments []node
-	fromSchema  string
-	fromTable   string
+	from        Table
 	where       node
 	returning   *returningClause
 	err         error
@@ -22,6 +22,7 @@ func (s *updateStmt) clone() *updateStmt {
 		return nil
 	}
 	cp := *s
+	cp.with = s.with.clone()
 	cp.assignments = append([]node(nil), s.assignments...)
 	cp.returning = s.returning.clone()
 	return &cp
@@ -47,13 +48,16 @@ func (s *updateStmt) render(b *builder) {
 		b.setError(ErrInvalidAssignment)
 		return
 	}
+	if s.with != nil {
+		s.with.render(b)
+	}
 	b.writeString("UPDATE ")
 	b.writeTableRef(s.tableSchema, s.tableName)
 	b.writeString(" SET ")
 	renderList(b, s.assignments)
-	if s.fromTable != "" {
+	if s.from != nil {
 		b.writeString(" FROM ")
-		b.writeTableRef(s.fromSchema, s.fromTable)
+		s.from.render(b)
 	}
 	if s.where != nil {
 		b.writeString(" WHERE ")
@@ -125,6 +129,7 @@ func (s UpdateFinalStep) render(b *builder)                       { s.builder().
 func (s UpdateFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s UpdateFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
 func (s UpdateFinalStep) boundDialect() Dialect                   { return s.builder().dialect }
+func (s UpdateFinalStep) isDialectExplicit() bool                 { return s.builder().dialectExplicit }
 func (s UpdateFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }
@@ -216,9 +221,12 @@ type updateBuilder struct {
 // Update begins an UPDATE of the given table.
 func Update(t Table) UpdateSetStep {
 	stmt := &updateStmt{}
-	if isNilTable(t) {
+	switch {
+	case isNilTable(t):
 		stmt.err = ErrNilTable
-	} else {
+	case isNonWritableTable(t):
+		stmt.err = ErrNonWritableTable
+	default:
 		stmt.tableSchema = tableSchemaOf(t)
 		stmt.tableName = t.TableName()
 	}
@@ -254,8 +262,7 @@ func (b *updateBuilder) from(t Table) *updateBuilder {
 		cp.stmt.err = ErrNilTable
 		return cp
 	}
-	cp.stmt.fromSchema = tableSchemaOf(t)
-	cp.stmt.fromTable = t.TableName()
+	cp.stmt.from = t
 	return cp
 }
 
@@ -275,10 +282,10 @@ func (b *updateBuilder) whereBool(op string, c Condition) *updateBuilder {
 	return cp
 }
 
-func (b *updateBuilder) attachReturning(cols []AnyField) (node, Dialect) {
+func (b *updateBuilder) attachReturning(cols []AnyField) (node, Dialect, bool) {
 	cp := b.clone()
 	cp.stmt.returning = newReturning(cols)
-	return cp, cp.dialect
+	return cp, cp.dialect, cp.dialectExplicit
 }
 
 func (b *updateBuilder) using(d Dialect) *updateBuilder {

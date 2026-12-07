@@ -87,8 +87,14 @@ func (f nullField[T]) wrapScanDest(dst any) sql.Scanner {
 	}
 	return nil
 }
+func (f nullField[T]) bindValue(v any) node {
+	if fb := findFieldBinder(f.expr); fb != nil {
+		return fb.bindValue(v)
+	}
+	return bindOf(v)
+}
 func (f nullField[T]) cmp(op string, v T) Condition {
-	return newCondition(&binaryPredicate{left: f.expr, op: op, right: bindOf(v)})
+	return newCondition(&binaryPredicate{left: f.expr, op: op, right: f.bindValue(v)})
 }
 func (f nullField[T]) EQ(v T) Condition { return f.cmp("=", v) }
 func (f nullField[T]) NE(v T) Condition { return f.cmp("<>", v) }
@@ -97,10 +103,10 @@ func (f nullField[T]) LT(v T) Condition { return f.cmp("<", v) }
 func (f nullField[T]) GE(v T) Condition { return f.cmp(">=", v) }
 func (f nullField[T]) LE(v T) Condition { return f.cmp("<=", v) }
 func (f nullField[T]) In(vs ...T) Condition {
-	return newCondition(&inPredicate{operand: f.expr, vals: bindsOf(vs)})
+	return newCondition(&inPredicate{operand: f.expr, vals: bindsWithField(f.expr, vs)})
 }
 func (f nullField[T]) NotIn(vs ...T) Condition {
-	return newCondition(&inPredicate{operand: f.expr, vals: bindsOf(vs), negated: true})
+	return newCondition(&inPredicate{operand: f.expr, vals: bindsWithField(f.expr, vs), negated: true})
 }
 func (f nullField[T]) InSubquery(sub Subquery) Condition {
 	return newCondition(&inSubqueryPredicate{operand: f.expr, sub: sub})
@@ -141,10 +147,10 @@ func (f nullField[T]) IsNotDistinctFromNullField(other NullField[T]) Condition {
 	return f.cmpNode("IS NOT DISTINCT FROM", other)
 }
 func (f nullField[T]) Between(lo, hi T) Condition {
-	return newCondition(&betweenPredicate{operand: f.expr, lo: bindOf(lo), hi: bindOf(hi)})
+	return newCondition(&betweenPredicate{operand: f.expr, lo: f.bindValue(lo), hi: f.bindValue(hi)})
 }
 func (f nullField[T]) NotBetween(lo, hi T) Condition {
-	return newCondition(&betweenPredicate{operand: f.expr, lo: bindOf(lo), hi: bindOf(hi), negated: true})
+	return newCondition(&betweenPredicate{operand: f.expr, lo: f.bindValue(lo), hi: f.bindValue(hi), negated: true})
 }
 func (f nullField[T]) BetweenField(lo, hi Field[T]) Condition {
 	if isNilNode(lo) || isNilNode(hi) {
@@ -173,7 +179,7 @@ func (f nullField[T]) GENullField(other NullField[T]) Condition { return f.cmpNo
 func (f nullField[T]) LENullField(other NullField[T]) Condition { return f.cmpNode("<=", other) }
 
 func (f nullField[T]) Coalesce(fallback T) Field[T] {
-	return field[T]{expr: &funcNode{name: "COALESCE", args: []node{f.expr, bindOf(fallback)}}, name: "coalesce"}
+	return field[T]{expr: &funcNode{name: "COALESCE", args: []node{f.expr, f.bindValue(fallback)}}, name: "coalesce"}
 }
 
 func (f nullField[T]) CoalesceField(fallback Field[T]) Field[T] {
@@ -189,7 +195,7 @@ func (f nullField[T]) As(alias string) NullField[T] {
 func (f nullField[T]) Asc() OrderField  { return &orderTerm{expr: f.expr, dir: "ASC"} }
 func (f nullField[T]) Desc() OrderField { return &orderTerm{expr: f.expr, dir: "DESC"} }
 func (f nullField[T]) Set(v T) Assignment {
-	return &assignmentNode{column: f.name, val: bindOf(v)}
+	return &assignmentNode{column: f.name, val: f.bindValue(v)}
 }
 func (f nullField[T]) SetValue(v sql.Null[T]) Assignment {
 	if !v.Valid {

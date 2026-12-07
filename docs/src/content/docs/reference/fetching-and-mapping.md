@@ -11,20 +11,20 @@ error translation, and transaction helpers.
 
 Fetch and execute methods accept a `gooq.Querier`, which is satisfied by
 `*sql.DB`, `*sql.Tx`, and `*gooq.DB`. Wrap a `*sql.DB` (or `*sql.Tx`) in
-`gooq.NewDB` to configure a default dialect, execution hooks, and schema/table
+`gooq.New` to configure a default dialect, execution hooks, and schema/table
 remapping once instead of repeating `.Using(dialect)` on every statement:
 
 ```go
-qdb := gooq.NewDB(conn, gooq.Postgres()).
-	WithMapping(gooq.RenderMapping{
+qdb := gooq.New(conn, gooq.Postgres()).
+	WithRenderMapping(gooq.RenderMapping{
 		Schemas: map[string]string{"public": "tenant_42"},
 	}).
 	WithHooks(gooq.ExecuteHookFuncs{
-		BeforeFunc: func(ctx context.Context, ev *gooq.ExecuteEvent) context.Context {
+		BeforeFunc: func(ctx context.Context, ev gooq.ExecuteEvent) context.Context {
 			log.Printf("SQL: %s args=%v", ev.SQL, ev.Args)
 			return ctx
 		},
-		AfterFunc: func(ctx context.Context, ev *gooq.ExecuteEvent) {
+		AfterFunc: func(ctx context.Context, ev gooq.ExecuteEvent) {
 			if ev.Err != nil {
 				log.Printf("SQL error (%s): %v", ev.Duration, ev.Err)
 			}
