@@ -461,6 +461,15 @@ type NullJSONField interface {
 	GetAttributeAsText(key string) NullStringField
 	GetElement(index int) NullJSONField
 	GetElementAsText(index int) NullStringField
+	Contains(doc json.RawMessage) Condition
+	ContainedBy(doc json.RawMessage) Condition
+	HasKey(key string) Condition
+	HasAnyKey(keys ...string) Condition
+	HasAllKeys(keys ...string) Condition
+	ConcatJSON(doc json.RawMessage) NullJSONField
+	DeleteKey(key string) NullJSONField
+	ExtractPath(path ...string) NullJSONField
+	ExtractPathText(path ...string) NullStringField
 	CoalesceJSON(fallback json.RawMessage) JSONField
 	AliasAs(alias string) NullJSONField
 }
@@ -483,6 +492,45 @@ func (j nullJSONField) GetElement(index int) NullJSONField {
 }
 func (j nullJSONField) GetElementAsText(index int) NullStringField {
 	return nullStringField{nullField: nullField[string]{expr: j.access(jsonElementIndex(index), true), name: j.name}}
+}
+func (j nullJSONField) Contains(doc json.RawMessage) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "@>", right: jsonbBindNode(doc)})
+}
+func (j nullJSONField) ContainedBy(doc json.RawMessage) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "<@", right: jsonbBindNode(doc)})
+}
+func (j nullJSONField) HasKey(key string) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?", right: bindOf(key)})
+}
+func (j nullJSONField) HasAnyKey(keys ...string) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?|", right: &textArrayLiteralNode{vals: keys}})
+}
+func (j nullJSONField) HasAllKeys(keys ...string) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?&", right: &textArrayLiteralNode{vals: keys}})
+}
+func (j nullJSONField) ConcatJSON(doc json.RawMessage) NullJSONField {
+	return nullJSONField{nullField: nullField[json.RawMessage]{
+		expr: &jsonbOpNode{left: j.expr, op: "||", right: jsonbBindNode(doc)},
+		name: j.name,
+	}}
+}
+func (j nullJSONField) DeleteKey(key string) NullJSONField {
+	return nullJSONField{nullField: nullField[json.RawMessage]{
+		expr: &jsonbOpNode{left: j.expr, op: "-", right: bindOf(key)},
+		name: j.name,
+	}}
+}
+func (j nullJSONField) ExtractPath(path ...string) NullJSONField {
+	return nullJSONField{nullField: nullField[json.RawMessage]{
+		expr: &jsonbOpNode{left: j.expr, op: "#>", right: &textArrayLiteralNode{vals: path}},
+		name: j.name,
+	}}
+}
+func (j nullJSONField) ExtractPathText(path ...string) NullStringField {
+	return nullStringField{nullField: nullField[string]{
+		expr: &jsonbOpNode{left: j.expr, op: "#>>", right: &textArrayLiteralNode{vals: path}},
+		name: j.name,
+	}}
 }
 func (j nullJSONField) CoalesceJSON(fallback json.RawMessage) JSONField {
 	return jsonField{field: field[json.RawMessage]{expr: &funcNode{name: "COALESCE", args: []node{j.expr, bindOf(fallback)}}, name: "coalesce"}}

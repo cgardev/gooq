@@ -36,6 +36,18 @@ type JSONField interface {
 	// GetElementAsText returns the array element at the given zero-based index
 	// as text, rendering "expr ->> index".
 	GetElementAsText(index int) StringField
+
+	// PostgreSQL JSONB operators (returning ErrJSONBOpUnsupported on SQLite).
+	Contains(doc json.RawMessage) Condition
+	ContainedBy(doc json.RawMessage) Condition
+	HasKey(key string) Condition
+	HasAnyKey(keys ...string) Condition
+	HasAllKeys(keys ...string) Condition
+	ConcatJSON(doc json.RawMessage) JSONField
+	DeleteKey(key string) JSONField
+	ExtractPath(path ...string) JSONField
+	ExtractPathText(path ...string) StringField
+
 	AliasAs(alias string) JSONField
 }
 
@@ -93,8 +105,102 @@ func (j jsonField) GetElementAsText(index int) StringField {
 	return stringField{field: field[string]{expr: j.access(jsonElementIndex(index), true), name: j.name}}
 }
 
+func (j jsonField) Contains(doc json.RawMessage) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "@>", right: jsonbBindNode(doc)})
+}
+
+func (j jsonField) ContainedBy(doc json.RawMessage) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "<@", right: jsonbBindNode(doc)})
+}
+
+func (j jsonField) HasKey(key string) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?", right: bindOf(key)})
+}
+
+func (j jsonField) HasAnyKey(keys ...string) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?|", right: &textArrayLiteralNode{vals: keys}})
+}
+
+func (j jsonField) HasAllKeys(keys ...string) Condition {
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?&", right: &textArrayLiteralNode{vals: keys}})
+}
+
+func (j jsonField) ConcatJSON(doc json.RawMessage) JSONField {
+	return jsonField{field: field[json.RawMessage]{
+		expr: &jsonbOpNode{left: j.expr, op: "||", right: jsonbBindNode(doc)},
+		name: j.name,
+	}}
+}
+
+func (j jsonField) DeleteKey(key string) JSONField {
+	return jsonField{field: field[json.RawMessage]{
+		expr: &jsonbOpNode{left: j.expr, op: "-", right: bindOf(key)},
+		name: j.name,
+	}}
+}
+
+func (j jsonField) ExtractPath(path ...string) JSONField {
+	return jsonField{field: field[json.RawMessage]{
+		expr: &jsonbOpNode{left: j.expr, op: "#>", right: &textArrayLiteralNode{vals: path}},
+		name: j.name,
+	}}
+}
+
+func (j jsonField) ExtractPathText(path ...string) StringField {
+	return stringField{field: field[string]{
+		expr: &jsonbOpNode{left: j.expr, op: "#>>", right: &textArrayLiteralNode{vals: path}},
+		name: j.name,
+	}}
+}
+
 func (j jsonField) AliasAs(alias string) JSONField {
 	return jsonField{field: field[json.RawMessage]{expr: &aliasNode{inner: j.expr, alias: alias}, name: alias}}
+}
+
+type jsonbOpNode struct {
+	left  node
+	op    string
+	right node
+}
+
+func (n *jsonbOpNode) render(b *builder) {
+	if b.dialect.Name() == "sqlite" {
+		b.setError(ErrJSONBOpUnsupported)
+		return
+	}
+	b.writeString("(")
+	n.left.render(b)
+	b.writeString(" ")
+	b.writeString(n.op)
+	b.writeString(" ")
+	n.right.render(b)
+	b.writeString(")")
+}
+
+func jsonbBindNode(doc json.RawMessage) node {
+	if doc == nil {
+		return &castNode{inner: bindOf(any(nil)), sqlType: "JSONB"}
+	}
+	return &castNode{inner: bindOf(string(doc)), sqlType: "JSONB"}
+}
+
+type textArrayLiteralNode struct {
+	vals []string
+}
+
+func (n *textArrayLiteralNode) render(b *builder) {
+	if len(n.vals) == 0 {
+		b.writeString("ARRAY[]::text[]")
+		return
+	}
+	b.writeString("ARRAY[")
+	for i, v := range n.vals {
+		if i > 0 {
+			b.writeString(", ")
+		}
+		b.bind(v)
+	}
+	b.writeString("]::text[]")
 }
 
 // NewJSONField builds a qualified JSON or JSONB column field.

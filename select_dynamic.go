@@ -25,8 +25,10 @@ func recordScannerForFields(fields []AnyField) func(*sql.Rows) (Record, error) {
 		return scanAllColumns
 	}
 	copied := append([]AnyField(nil), fields...)
+	fieldNodes := make([]node, len(copied))
 	columns := make([]string, len(copied))
 	for i, f := range copied {
+		fieldNodes[i] = f
 		if !isNilNode(f) {
 			columns[i] = f.Name()
 		}
@@ -40,7 +42,7 @@ func recordScannerForFields(fields []AnyField) func(*sql.Rows) (Record, error) {
 				targets[i] = new(any)
 			}
 		}
-		if err := scanRow(rows, targets...); err != nil {
+		if err := scanRowForFields(rows, fieldNodes, targets...); err != nil {
 			return Record{}, err
 		}
 		values := make([]any, len(targets))

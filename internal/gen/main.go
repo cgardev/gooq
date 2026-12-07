@@ -114,10 +114,10 @@ func generateSelects() string {
 		fmt.Fprintf(&b, "// Select%d begins a SELECT projecting %d typed columns.\n", n, n)
 		fmt.Fprintf(&b, "func Select%d[%s any](%s) SelectFromStep[%s] {\n",
 			n, tp, strings.Join(params, ", "), record)
-		fmt.Fprintf(&b, "\treturn newSelect([]node{%s}, func(rows *sql.Rows) (%s, error) {\n",
-			strings.Join(fields, ", "), record)
+		fmt.Fprintf(&b, "\tnodes := []node{%s}\n", strings.Join(fields, ", "))
+		fmt.Fprintf(&b, "\treturn newSelect(nodes, func(rows *sql.Rows) (%s, error) {\n", record)
 		fmt.Fprintf(&b, "\t\tvar r %s\n", record)
-		fmt.Fprintf(&b, "\t\terr := scanRow(rows, %s)\n", strings.Join(scans, ", "))
+		fmt.Fprintf(&b, "\t\terr := scanRowForFields(rows, nodes, %s)\n", strings.Join(scans, ", "))
 		b.WriteString("\t\treturn r, err\n\t})\n}\n\n")
 	}
 	return b.String()

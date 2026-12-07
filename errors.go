@@ -130,3 +130,18 @@ var ErrInvalidFrameBound = errors.New("gooq: window frame bound must be valid an
 // ErrInvalidWindowName is recorded when a named WINDOW clause or OVER window
 // reference receives an empty window name.
 var ErrInvalidWindowName = errors.New("gooq: window name must not be empty")
+
+// ErrJSONBOpUnsupported is recorded when a PostgreSQL-only JSONB operator
+// (@>, <@, ?, ?|, ?&, ||, -, #>, #>>) is rendered for a dialect that does not
+// support it (SQLite).
+var ErrJSONBOpUnsupported = errors.New("gooq: PostgreSQL JSONB operators are not supported by this dialect")
+
+// ErrArrayUnsupported is recorded when a PostgreSQL array expression or
+// operator is rendered for a dialect that does not support arrays (SQLite).
+var ErrArrayUnsupported = errors.New("gooq: PostgreSQL array expressions are not supported by this dialect")
+
+// ErrNilConverter is recorded when ConvertedField receives a nil Converter.
+var ErrNilConverter = errors.New("gooq: converter must not be nil")
+
+// ErrInvalidSQLType is recorded when CastType receives an empty SQL type name.
+var ErrInvalidSQLType = errors.New("gooq: SQL type name must not be empty")
