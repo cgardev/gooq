@@ -1,6 +1,7 @@
 package gooq
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,35 @@ import (
 // Go 1.27 generic methods such as Cast[U] directly on the value.
 type Expr[T any] struct {
 	field[T]
+}
+
+func findFieldScanner(n node) fieldScanner {
+	for n != nil {
+		if fs, ok := n.(fieldScanner); ok {
+			return fs
+		}
+		if an, ok := n.(*aliasNode); ok {
+			n = an.inner
+			continue
+		}
+		u, ok := n.(exprUnwrapper)
+		if !ok {
+			return nil
+		}
+		next := u.unwrapExpr()
+		if next == n {
+			return nil
+		}
+		n = next
+	}
+	return nil
+}
+
+func (e Expr[T]) wrapScanDest(dst any) sql.Scanner {
+	if fs := findFieldScanner(e.expr); fs != nil {
+		return fs.wrapScanDest(dst)
+	}
+	return nil
 }
 
 // ExprOf wraps any typed Field[T] into a concrete Expr[T].
@@ -71,6 +101,11 @@ func SQLInlinedFor(stmt Statement, d Dialect) (string, error) {
 		return "", ErrNilOperand
 	}
 	if d == nil {
+		if bp, ok := stmt.(boundDialectProvider); ok {
+			d = bp.boundDialect()
+		}
+	}
+	if d == nil {
 		d = Postgres()
 	}
 	b := newBuilder(d)
@@ -82,6 +117,11 @@ func SQLInlinedFor(stmt Statement, d Dialect) (string, error) {
 
 func (b *builder) writeInlineLiteral(v any) {
 	if v == nil {
+		b.writeString("NULL")
+		return
+	}
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
 		b.writeString("NULL")
 		return
 	}
@@ -106,6 +146,16 @@ func (b *builder) writeInlineLiteral(v any) {
 func (b *builder) writeInlineString(s string) {
 	if strings.ContainsRune(s, 0) {
 		b.setError(fmt.Errorf("%w: string contains NUL byte", ErrUnsupportedInlineValue))
+		return
+	}
+	if b.dialect.Name() == "postgres" && strings.ContainsRune(s, '\\') {
+		// Use PostgreSQL E'...' escape syntax whenever backslashes occur so
+		// literal content and quote escaping are invariant under both
+		// standard_conforming_strings=on and standard_conforming_strings=off.
+		escaped := strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(s)
+		b.writeString("E'")
+		b.writeString(escaped)
+		b.writeString("'")
 		return
 	}
 	b.writeString("'")

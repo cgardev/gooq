@@ -78,7 +78,28 @@ func (f convertedField[DB, U]) unwrapExpr() node      { return f.expr }
 func (f convertedField[DB, U]) selectFieldScanType(U) {}
 func (f convertedField[DB, U]) scanTarget() any       { return new(U) }
 func (f convertedField[DB, U]) wrapScanDest(dst any) sql.Scanner {
-	return &convertedScanTarget[DB, U]{dst: dst, conv: f.conv, err: f.err}
+	switch dst.(type) {
+	case *U, **U, *sql.Null[U]:
+		return &convertedScanTarget[DB, U]{dst: dst, conv: f.conv, err: f.err}
+	default:
+		return nil
+	}
+}
+
+func (f convertedField[DB, U]) bindValue(v any) node {
+	if v == nil {
+		return bindOf(nil)
+	}
+	if uv, ok := v.(U); ok {
+		return f.bindUser(uv)
+	}
+	if nu, ok := v.(sql.Null[U]); ok {
+		if !nu.Valid {
+			return &literalNode{sql: "NULL"}
+		}
+		return f.bindUser(nu.V)
+	}
+	return bindOf(v)
 }
 
 func (f convertedField[DB, U]) bindUser(v U) node {
@@ -224,6 +245,16 @@ func (t *convertedScanTarget[DB, U]) Scan(src any) error {
 	if t.err != nil {
 		return t.err
 	}
+	if src == nil {
+		switch p := t.dst.(type) {
+		case **U:
+			*p = nil
+			return nil
+		case *sql.Null[U]:
+			*p = sql.Null[U]{}
+			return nil
+		}
+	}
 	var raw DB
 	if wt := wrapScanTarget(&raw); wt != nil {
 		if err := wt.Scan(src); err != nil {
@@ -236,11 +267,17 @@ func (t *convertedScanTarget[DB, U]) Scan(src any) error {
 	if err != nil {
 		return err
 	}
-	p, ok := t.dst.(*U)
-	if !ok {
+	switch p := t.dst.(type) {
+	case *U:
+		*p = userVal
+	case **U:
+		v := userVal
+		*p = &v
+	case *sql.Null[U]:
+		*p = sql.Null[U]{V: userVal, Valid: true}
+	default:
 		return fmt.Errorf("gooq: converted scan target expected *%T, got %T", userVal, t.dst)
 	}
-	*p = userVal
 	return nil
 }
 

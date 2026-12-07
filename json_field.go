@@ -118,11 +118,11 @@ func (j jsonField) HasKey(key string) Condition {
 }
 
 func (j jsonField) HasAnyKey(keys ...string) Condition {
-	return newCondition(&jsonbOpNode{left: j.expr, op: "?|", right: &textArrayLiteralNode{vals: keys}})
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?|", right: &textArrayLiteralNode{vals: append([]string(nil), keys...)}})
 }
 
 func (j jsonField) HasAllKeys(keys ...string) Condition {
-	return newCondition(&jsonbOpNode{left: j.expr, op: "?&", right: &textArrayLiteralNode{vals: keys}})
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?&", right: &textArrayLiteralNode{vals: append([]string(nil), keys...)}})
 }
 
 func (j jsonField) ConcatJSON(doc json.RawMessage) JSONField {
@@ -141,14 +141,14 @@ func (j jsonField) DeleteKey(key string) JSONField {
 
 func (j jsonField) ExtractPath(path ...string) JSONField {
 	return jsonField{field: field[json.RawMessage]{
-		expr: &jsonbOpNode{left: j.expr, op: "#>", right: &textArrayLiteralNode{vals: path}},
+		expr: &jsonbOpNode{left: j.expr, op: "#>", right: &textArrayLiteralNode{vals: append([]string(nil), path...)}},
 		name: j.name,
 	}}
 }
 
 func (j jsonField) ExtractPathText(path ...string) StringField {
 	return stringField{field: field[string]{
-		expr: &jsonbOpNode{left: j.expr, op: "#>>", right: &textArrayLiteralNode{vals: path}},
+		expr: &jsonbOpNode{left: j.expr, op: "#>>", right: &textArrayLiteralNode{vals: append([]string(nil), path...)}},
 		name: j.name,
 	}}
 }

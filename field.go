@@ -1,5 +1,7 @@
 package gooq
 
+import "database/sql"
+
 // AnyField is a type-erased field usable where the element type does not matter:
 // projection column lists, GROUP BY, INSERT column lists, and RETURNING.
 type AnyField interface {
@@ -100,6 +102,13 @@ type scanTargetProvider interface {
 }
 
 func (f field[T]) scanTarget() any { return new(T) }
+
+func (f field[T]) wrapScanDest(dst any) sql.Scanner {
+	if fs := findFieldScanner(f.expr); fs != nil {
+		return fs.wrapScanDest(dst)
+	}
+	return nil
+}
 
 func (f field[T]) cmp(op string, v T) Condition {
 	return newCondition(&binaryPredicate{left: f.expr, op: op, right: bindOf(v)})

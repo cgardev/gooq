@@ -282,6 +282,34 @@ func TestMR04_ConvertedFieldOnPostgresAndSQLite(t *testing.T) {
 		gotCents, err := dyn.Field(priceCents)
 		noError(t, "Record.Field(priceCents)", err)
 		equal(t, "dynamic cents", gotCents, cents(4250))
+
+		// FetchInto with ConvertedField.
+		type bookPrice struct {
+			Price cents `db:"price"`
+		}
+		bp, err := gooq.Select1(priceCents.As("price")).
+			From(db.Book).
+			Where(db.Book.Id.EQ(bookGo)).
+			Using(d).
+			FetchSingleInto[bookPrice](ctx, q)
+		noError(t, "FetchSingleInto ConvertedField", err)
+		equal(t, "FetchSingleInto cents", bp.Price, cents(4250))
+
+		// Typed Insert.ColumnsN with ConvertedField runs Converter.To.
+		newBookID := "b0000000-0000-0000-0000-000000000099"
+		_, err = gooq.InsertInto(db.Book).
+			Columns8(db.Book.Id, db.Book.AuthorId, db.Book.Title, priceCents, db.Book.PageCount, db.Book.InPrint, db.Book.Attributes, db.Book.CreatedAt).
+			Values(newBookID, authorDonovan, "Converted Price Book", cents(1995), int64(120), true, json.RawMessage(`{}`), publishedGo).
+			Using(d).
+			Execute(ctx, q)
+		noError(t, "Insert Columns8 with ConvertedField", err)
+		rawPrice, err := gooq.Select1(db.Book.Price).
+			From(db.Book).
+			Where(db.Book.Id.EQ(newBookID)).
+			Using(d).
+			FetchSingle(ctx, q)
+		noError(t, "select raw inserted dollar price", err)
+		equal(t, "stored dollar price", rawPrice.V1, 19.95)
 	}
 
 	t.Run("postgres", func(t *testing.T) {
@@ -388,6 +416,43 @@ func TestMR04_PostgresJSONBAndArrays(t *testing.T) {
 			FetchSingle(ctx, tx)
 		noError(t, "ArrayAgg titles", err)
 		equal(t, "ArrayAgg length", len(aggTitles.V1), 3)
+
+		// Array[uint8] scans as SMALLINT[] -> []uint8.
+		u8, err := gooq.Select1(gooq.Array(uint8(1), uint8(2), uint8(255))).FetchSingle(ctx, tx)
+		noError(t, "Array[uint8] scan", err)
+		if !reflect.DeepEqual(u8.V1, []uint8{1, 2, 255}) {
+			t.Fatalf("Array[uint8] = %#v", u8.V1)
+		}
+
+		// Custom enum array column with NewArrayFieldOf.
+		_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE mr04_enum_arr (id INT PRIMARY KEY, states book_status[]) ON COMMIT DROP`)
+		noError(t, "create temp enum array table", err)
+		enumTbl := gooq.NewTable("mr04_enum_arr")
+		enumID := gooq.NewNumericField[int64](enumTbl, "id")
+		states := gooq.NewArrayFieldOf[db.BookStatus](enumTbl, "states", "book_status")
+		_, err = gooq.InsertInto(enumTbl).
+			Columns2(enumID, states).
+			Values(1, []db.BookStatus{db.BookStatusDraft, db.BookStatusInPrint}).
+			Execute(ctx, tx)
+		noError(t, "insert custom enum array", err)
+		enumRow, err := gooq.Select1(states).
+			From(enumTbl).
+			Where(states.ArrayContains(db.BookStatusDraft)).
+			FetchSingle(ctx, tx)
+		noError(t, "select custom enum array", err)
+		if !reflect.DeepEqual(enumRow.V1, []db.BookStatus{db.BookStatusDraft, db.BookStatusInPrint}) {
+			t.Fatalf("custom enum array = %#v", enumRow.V1)
+		}
+	})
+
+	t.Run("postgres Inline string safety under standard_conforming_strings=off", func(t *testing.T) {
+		ctx, tx := library(t)
+		_, err := tx.ExecContext(ctx, `SET LOCAL standard_conforming_strings = off`)
+		noError(t, "disable standard_conforming_strings", err)
+		raw := `a\nb\'c\\d`
+		got, err := gooq.Select1(gooq.Inline(raw)).FetchSingle(ctx, tx)
+		noError(t, "inline string with standard_conforming_strings=off", err)
+		equal(t, "round-tripped literal", got.V1, raw)
 	})
 
 	t.Run("sqlite rejects PostgreSQL ArrayField", func(t *testing.T) {

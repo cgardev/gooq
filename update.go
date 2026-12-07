@@ -27,6 +27,17 @@ func (s *updateStmt) clone() *updateStmt {
 	return &cp
 }
 
+func (s *updateStmt) projectionFields() []node {
+	if s == nil || s.returning == nil {
+		return nil
+	}
+	out := make([]node, len(s.returning.fields))
+	for i, f := range s.returning.fields {
+		out[i] = f
+	}
+	return out
+}
+
 func (s *updateStmt) render(b *builder) {
 	if s.err != nil {
 		b.setError(s.err)
@@ -113,6 +124,7 @@ func (s UpdateFinalStep) builder() *updateBuilder {
 func (s UpdateFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s UpdateFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s UpdateFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s UpdateFinalStep) boundDialect() Dialect                   { return s.builder().dialect }
 func (s UpdateFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }

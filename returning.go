@@ -102,6 +102,15 @@ func (r ReturningStep[R]) SQL() (string, []any, error) {
 	return r.SQLFor(r.dialect)
 }
 
+func (r ReturningStep[R]) boundDialect() Dialect { return r.dialect }
+
+func (r ReturningStep[R]) projectionFields() []node {
+	if p, ok := r.stmt.(projectionFieldsProvider); ok {
+		return p.projectionFields()
+	}
+	return nil
+}
+
 // SQLFor renders the statement using an explicit dialect.
 func (r ReturningStep[R]) SQLFor(d Dialect) (string, []any, error) {
 	b := newBuilder(d)

@@ -35,7 +35,7 @@ func FetchInto[S any](ctx context.Context, db Querier, q Statement) ([]S, error)
 	}
 	defer rows.Close()
 
-	mapper, err := newRowMapper[S](rows)
+	mapper, err := newRowMapperForStmt[S](rows, q)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func fetchAtMostOneInto[S any](ctx context.Context, db Querier, q Statement) (S,
 	}
 	defer rows.Close()
 
-	mapper, err := newRowMapper[S](rows)
+	mapper, err := newRowMapperForStmt[S](rows, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -130,7 +130,7 @@ func fetchAnyInto[S any](ctx context.Context, db Querier, q Statement) (S, bool,
 	}
 	defer rows.Close()
 
-	mapper, err := newRowMapper[S](rows)
+	mapper, err := newRowMapperForStmt[S](rows, q)
 	if err != nil {
 		return zero, false, err
 	}
@@ -169,7 +169,7 @@ func fetchSeqInto[S any](ctx context.Context, db Querier, q Statement) iter.Seq2
 		}
 		defer rows.Close()
 
-		mapper, err := newRowMapper[S](rows)
+		mapper, err := newRowMapperForStmt[S](rows, q)
 		if err != nil {
 			yield(zero, err)
 			return
@@ -273,7 +273,7 @@ func fetchKeyed[K comparable, S any](ctx context.Context, db Querier, q Statemen
 	}
 	defer rows.Close()
 
-	mapper, err := newRowMapper[S](rows)
+	mapper, err := newRowMapperForStmt[S](rows, q)
 	if err != nil {
 		return err
 	}
@@ -308,6 +308,23 @@ type rowMapper[S any] struct {
 	// targets[i] is the struct field index path for result column i, or nil when
 	// no struct field matches the column and it must be discarded.
 	targets [][]int
+	// projFields holds the projected AST nodes when the statement supplies a
+	// positional projection matching len(columns), so ConvertedField and
+	// ArrayField scanners apply during FetchInto as well.
+	projFields []node
+}
+
+func newRowMapperForStmt[S any](rows *sql.Rows, q Statement) (*rowMapper[S], error) {
+	m, err := newRowMapper[S](rows)
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := q.(projectionFieldsProvider); ok {
+		if fields := p.projectionFields(); len(fields) == len(m.columns) {
+			m.projFields = fields
+		}
+	}
+	return m, nil
 }
 
 // newRowMapper inspects the result set columns and the struct type S to build a
@@ -423,7 +440,16 @@ func (m *rowMapper[S]) scanWithRaw(rows *sql.Rows) (S, []any, error) {
 		raw[i] = fieldAddr
 	}
 
-	if err := scanRow(rows, targets...); err != nil {
+	var scanFields []node
+	if len(m.projFields) == len(m.columns) {
+		scanFields = make([]node, len(m.columns))
+		for i, index := range m.targets {
+			if index != nil {
+				scanFields[i] = m.projFields[i]
+			}
+		}
+	}
+	if err := scanRowForFields(rows, scanFields, targets...); err != nil {
 		return result, nil, err
 	}
 	return result, raw, nil

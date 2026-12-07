@@ -35,6 +35,10 @@ func (a *aggNode) render(b *builder) {
 		b.setError(ErrNilOperand)
 		return
 	}
+	if b.dialect.Name() == "sqlite" && a.fn.distinct && len(a.fn.args) > 1 {
+		b.setError(ErrDistinctAggUnsupported)
+		return
+	}
 	if len(a.withinGroup) > 0 {
 		if b.dialect.Name() == "sqlite" {
 			b.setError(ErrWithinGroupUnsupported)
@@ -437,6 +441,12 @@ func (o *overNode) render(b *builder) {
 	if isNilNode(o.fn) {
 		b.setError(ErrNilOperand)
 		return
+	}
+	if agg, ok := o.fn.(*aggNode); ok {
+		if len(agg.withinGroup) > 0 || (agg.fn != nil && (agg.fn.distinct || len(agg.fn.orderBy) > 0)) {
+			b.setError(ErrWindowAggModifierUnsupported)
+			return
+		}
 	}
 	o.fn.render(b)
 	if o.windowName != "" {

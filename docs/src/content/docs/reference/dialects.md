@@ -44,7 +44,7 @@ sentinel error rather than emitting invalid SQL:
 | `ON CONFLICT ON CONSTRAINT` | Native | `ErrConflictConstraintUnsupported` |
 | `SetDefault()` (`DEFAULT` expression) | Native | `ErrDefaultExprUnsupported` |
 | `INTERSECT ALL` / `EXCEPT ALL` | Native | `ErrSetOpUnsupported` |
-| `FILTER (WHERE ...)` & `STRING_AGG(... ORDER BY ...)` | Native | Native (SQLite 3.44+) |
+| `FILTER (WHERE ...)` & `STRING_AGG(... ORDER BY ...)` | Native | Native (SQLite 3.44+); `STRING_AGG(DISTINCT ...)` returns `ErrDistinctAggUnsupported` |
 | `WINDOW "w" AS (...)` & typed frames | Native | Native |
 | `WithinGroup(...)` (`WITHIN GROUP`) | Native | `ErrWithinGroupUnsupported` |
 | JSON `->` / `->>` accessors | Native | Native (SQLite 3.38+) |

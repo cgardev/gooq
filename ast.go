@@ -41,10 +41,74 @@ type aliasNode struct {
 }
 
 func (a *aliasNode) render(b *builder) {
+	decl := b.declareAlias
+	b.declareAlias = false
 	a.inner.render(b)
-	if b.declareAlias {
+	if decl {
 		b.writeString(" AS ")
 		b.writeIdentifier(a.alias)
+	}
+	b.declareAlias = decl
+}
+
+type exprUnwrapper interface {
+	unwrapExpr() node
+}
+
+type fieldBinder interface {
+	bindValue(v any) node
+}
+
+type boundDialectProvider interface {
+	boundDialect() Dialect
+}
+
+type projectionFieldsProvider interface {
+	projectionFields() []node
+}
+
+func outermostAliasNode(n node) *aliasNode {
+	for n != nil {
+		if an, ok := n.(*aliasNode); ok {
+			return an
+		}
+		u, ok := n.(exprUnwrapper)
+		if !ok {
+			return nil
+		}
+		next := u.unwrapExpr()
+		if next == n {
+			return nil
+		}
+		n = next
+	}
+	return nil
+}
+
+func renderProjectionItem(b *builder, item node) {
+	if isNilNode(item) {
+		b.setError(ErrNilOperand)
+		return
+	}
+	prev := b.declareAlias
+	b.declareAlias = false
+	if an := outermostAliasNode(item); an != nil {
+		an.inner.render(b)
+		b.writeString(" AS ")
+		b.writeIdentifier(an.alias)
+		b.declareAlias = prev
+		return
+	}
+	item.render(b)
+	b.declareAlias = prev
+}
+
+func renderProjectionList(b *builder, items []node) {
+	for i, item := range items {
+		if i > 0 {
+			b.writeString(", ")
+		}
+		renderProjectionItem(b, item)
 	}
 }
 

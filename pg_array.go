@@ -25,9 +25,13 @@ type ArrayField[T any] interface {
 
 type arrayField[T any] struct {
 	field[[]T]
+	elemType string
 }
 
-func pgArrayElemType[T any]() string {
+func pgArrayElemType[T any](override string) string {
+	if override = strings.TrimSpace(override); override != "" {
+		return override
+	}
 	t := reflect.TypeFor[T]()
 	if known := postgresSQLTypeForReflect(t); known != "" {
 		return known
@@ -36,7 +40,8 @@ func pgArrayElemType[T any]() string {
 }
 
 type pgArrayLiteralNode[T any] struct {
-	vals []T
+	vals     []T
+	elemType string
 }
 
 func (n *pgArrayLiteralNode[T]) render(b *builder) {
@@ -44,7 +49,7 @@ func (n *pgArrayLiteralNode[T]) render(b *builder) {
 		b.setError(ErrArrayUnsupported)
 		return
 	}
-	elemType := pgArrayElemType[T]()
+	elemType := pgArrayElemType[T](n.elemType)
 	if len(n.vals) == 0 {
 		b.writeString("ARRAY[]::")
 		b.writeString(elemType)
@@ -121,7 +126,27 @@ func (a arrayField[T]) arrayValNode(v []T) node {
 	if v == nil {
 		return &literalNode{sql: "NULL"}
 	}
-	return &pgArrayLiteralNode[T]{vals: v}
+	return &pgArrayLiteralNode[T]{vals: append([]T(nil), v...), elemType: a.elemType}
+}
+
+func (a arrayField[T]) bindValue(v any) node {
+	if v == nil {
+		return &literalNode{sql: "NULL"}
+	}
+	if s, ok := v.([]T); ok {
+		return a.arrayValNode(s)
+	}
+	if ns, ok := v.(sql.Null[[]T]); ok {
+		if !ns.Valid {
+			return &literalNode{sql: "NULL"}
+		}
+		return a.arrayValNode(ns.V)
+	}
+	return bindOf(v)
+}
+
+func (a arrayField[T]) wrapScanDest(dst any) sql.Scanner {
+	return wrapPGArrayScanTargetForce(dst)
 }
 
 func (a arrayField[T]) EQ(v []T) Condition {
@@ -161,15 +186,15 @@ func (a arrayField[T]) Set(v []T) Assignment {
 }
 
 func (a arrayField[T]) ArrayContains(vals ...T) Condition {
-	return newCondition(&pgArrayOpNode{left: a.expr, op: "@>", right: &pgArrayLiteralNode[T]{vals: vals}})
+	return newCondition(&pgArrayOpNode{left: a.expr, op: "@>", right: &pgArrayLiteralNode[T]{vals: append([]T(nil), vals...), elemType: a.elemType}})
 }
 
 func (a arrayField[T]) ArrayContainedBy(vals ...T) Condition {
-	return newCondition(&pgArrayOpNode{left: a.expr, op: "<@", right: &pgArrayLiteralNode[T]{vals: vals}})
+	return newCondition(&pgArrayOpNode{left: a.expr, op: "<@", right: &pgArrayLiteralNode[T]{vals: append([]T(nil), vals...), elemType: a.elemType}})
 }
 
 func (a arrayField[T]) ArrayOverlaps(vals ...T) Condition {
-	return newCondition(&pgArrayOpNode{left: a.expr, op: "&&", right: &pgArrayLiteralNode[T]{vals: vals}})
+	return newCondition(&pgArrayOpNode{left: a.expr, op: "&&", right: &pgArrayLiteralNode[T]{vals: append([]T(nil), vals...), elemType: a.elemType}})
 }
 
 func (a arrayField[T]) ArrayLength() NumericField[int64] {
@@ -195,18 +220,40 @@ func (a arrayField[T]) As(alias string) Field[[]T] {
 }
 
 func (a arrayField[T]) AliasAs(alias string) ArrayField[T] {
-	return arrayField[T]{field: field[[]T]{expr: &aliasNode{inner: a.expr, alias: alias}, name: alias}}
+	return arrayField[T]{field: field[[]T]{expr: &aliasNode{inner: a.expr, alias: alias}, name: alias}, elemType: a.elemType}
 }
 
-// NewArrayField builds a qualified PostgreSQL array column field.
+// NewArrayField builds a qualified PostgreSQL array column field using the
+// default PostgreSQL element type inferred from T.
 func NewArrayField[T any](base TableImpl, name string) ArrayField[T] {
-	return arrayField[T]{field: field[[]T]{expr: &pgArrayGuardNode{inner: newColumnNode(base, name)}, name: name}}
+	return NewArrayFieldOf[T](base, name, "")
 }
 
-// Array constructs a PostgreSQL ARRAY[$1, $2, ...] expression of element type T.
-// On SQLite rendering returns ErrArrayUnsupported.
+// NewArrayFieldOf builds a qualified PostgreSQL array column field with an
+// explicit PostgreSQL element type name (such as a custom enum type like
+// "book_status"), used when casting empty or typed array operands.
+func NewArrayFieldOf[T any](base TableImpl, name, pgElemType string) ArrayField[T] {
+	return arrayField[T]{
+		field:    field[[]T]{expr: &pgArrayGuardNode{inner: newColumnNode(base, name)}, name: name},
+		elemType: strings.TrimSpace(pgElemType),
+	}
+}
+
+// Array constructs a PostgreSQL ARRAY[CAST($1 AS ...), ...] expression of
+// element type T. On SQLite rendering returns ErrArrayUnsupported.
 func Array[T any](vals ...T) ArrayField[T] {
-	return arrayField[T]{field: field[[]T]{expr: &pgArrayLiteralNode[T]{vals: vals}, name: "array"}}
+	return ArrayOf("", vals...)
+}
+
+// ArrayOf constructs a PostgreSQL ARRAY expression using an explicit PostgreSQL
+// element type name (for example "book_status").
+func ArrayOf[T any](pgElemType string, vals ...T) ArrayField[T] {
+	copied := append([]T(nil), vals...)
+	trimmed := strings.TrimSpace(pgElemType)
+	return arrayField[T]{
+		field:    field[[]T]{expr: &pgArrayLiteralNode[T]{vals: copied, elemType: trimmed}, name: "array"},
+		elemType: trimmed,
+	}
 }
 
 // ArrayAgg returns the PostgreSQL ARRAY_AGG(f) aggregate as an
@@ -296,34 +343,55 @@ func parsePGArrayText(s string) ([]pgArrayElem, error) {
 	}
 }
 
-func isPGArraySliceType(t reflect.Type) bool {
+var sqlScannerType = reflect.TypeFor[sql.Scanner]()
+
+func isPGArraySliceType(t reflect.Type, allowBytes bool) bool {
 	if t.Kind() != reflect.Slice {
 		return false
 	}
-	// Preserve []byte, json.RawMessage, sql.RawBytes and any uint8 slice as binary/JSON.
-	return t.Elem().Kind() != reflect.Uint8
-}
-
-func isNullSliceStruct(t reflect.Type) bool {
-	if t.Kind() != reflect.Struct || t.PkgPath() != "database/sql" || !strings.HasPrefix(t.Name(), "Null[") {
+	// Never hijack named slice types that implement sql.Scanner themselves.
+	if reflect.PointerTo(t).Implements(sqlScannerType) {
 		return false
 	}
+	if !allowBytes && t.Elem().Kind() == reflect.Uint8 {
+		return false
+	}
+	return true
+}
+
+func isNullSliceStruct(t reflect.Type, allowBytes bool) (reflect.Type, bool) {
+	if t.Kind() != reflect.Struct || t.PkgPath() != "database/sql" || !strings.HasPrefix(t.Name(), "Null[") {
+		return nil, false
+	}
 	vField, ok := t.FieldByName("V")
-	return ok && isPGArraySliceType(vField.Type)
+	if !ok || !isPGArraySliceType(vField.Type, allowBytes) {
+		return nil, false
+	}
+	return vField.Type, true
 }
 
 func wrapPGArrayScanTarget(dst any) sql.Scanner {
+	return wrapPGArrayScanTargetMode(dst, false)
+}
+
+func wrapPGArrayScanTargetForce(dst any) sql.Scanner {
+	return wrapPGArrayScanTargetMode(dst, true)
+}
+
+func wrapPGArrayScanTargetMode(dst any, allowBytes bool) sql.Scanner {
 	rv := reflect.ValueOf(dst)
 	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return nil
 	}
 	elem := rv.Elem().Type()
-	if isPGArraySliceType(elem) {
-		return &pgArrayScanTarget{dst: rv.Elem(), sliceType: elem}
+	if sliceType, ok := isNullSliceStruct(elem, allowBytes); ok {
+		return &pgArrayScanTarget{dst: rv.Elem(), sliceType: sliceType, isNullWrapper: true}
 	}
-	if isNullSliceStruct(elem) {
-		vField, _ := elem.FieldByName("V")
-		return &pgArrayScanTarget{dst: rv.Elem(), sliceType: vField.Type, isNullWrapper: true}
+	if _, ok := dst.(sql.Scanner); ok {
+		return nil
+	}
+	if isPGArraySliceType(elem, allowBytes) {
+		return &pgArrayScanTarget{dst: rv.Elem(), sliceType: elem}
 	}
 	return nil
 }

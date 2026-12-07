@@ -145,3 +145,13 @@ var ErrNilConverter = errors.New("gooq: converter must not be nil")
 
 // ErrInvalidSQLType is recorded when CastType receives an empty SQL type name.
 var ErrInvalidSQLType = errors.New("gooq: SQL type name must not be empty")
+
+// ErrDistinctAggUnsupported is recorded when a multi-argument DISTINCT
+// aggregate (such as STRING_AGG(DISTINCT x, delim)) is rendered for a dialect
+// that forbids multi-argument DISTINCT aggregates (SQLite).
+var ErrDistinctAggUnsupported = errors.New("gooq: multi-argument DISTINCT aggregates are not supported by this dialect")
+
+// ErrWindowAggModifierUnsupported is recorded when an aggregate using DISTINCT,
+// intra-aggregate ORDER BY, or WITHIN GROUP is combined with an OVER window
+// clause, which SQL forbids.
+var ErrWindowAggModifierUnsupported = errors.New("gooq: windowed aggregates cannot use DISTINCT, intra-aggregate ORDER BY, or WITHIN GROUP")

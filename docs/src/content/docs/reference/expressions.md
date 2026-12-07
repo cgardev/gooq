@@ -35,7 +35,7 @@ avoiding `sql.Null[T]` noise in `WHERE` clauses — while scanning into
 `sql.Null[T]` in projections:
 
 ```go
-subtitle := gooq.NewNullStringField(db.Book, "subtitle")
+subtitle := gooq.NewNullStringField(db.Book.TableImpl, "subtitle")
 
 rows, err := gooq.Select3(
 	db.Book.Title,
@@ -104,10 +104,12 @@ query := gooq.Select1(db.Book.Attributes.ExtractPathText("languages", "0")).
 
 ## PostgreSQL arrays (`ArrayField[T]`)
 
-`NewArrayField[T]`, `Array(vals...)`, and `ArrayAgg(field)` model PostgreSQL
-array columns and expressions with zero external driver dependencies (binding
-via `ARRAY[CAST($1 AS ...), ...]` and scanning PostgreSQL array text literals
-into `[]T`). On SQLite they return `gooq.ErrArrayUnsupported`:
+`NewArrayField[T]`, `NewArrayFieldOf[T]` (for custom enum/domain element types
+such as `"book_status"`), `Array(vals...)`, `ArrayOf(pgElemType, vals...)`, and
+`ArrayAgg(field)` model PostgreSQL array columns and expressions with zero
+external driver dependencies (binding via `ARRAY[CAST($1 AS ...), ...]` and
+scanning PostgreSQL array text literals into `[]T`). On SQLite they return
+`gooq.ErrArrayUnsupported`:
 
 - `ArrayContains(vals...)` (`@>`), `ArrayContainedBy(vals...)` (`<@`),
   `ArrayOverlaps(vals...)` (`&&`)

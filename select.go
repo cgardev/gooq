@@ -169,9 +169,13 @@ func (s SelectFinalStep[R]) builder() *selectBuilder[R] {
 }
 
 func (s SelectFinalStep[R]) selectCore() *selectBuilder[R] { return s.b }
-func (s SelectFinalStep[R]) render(b *builder)             { s.builder().render(b) }
-func (s SelectFinalStep[R]) renderSubquery(b *builder)     { s.builder().renderSubquery(b) }
-func (s SelectFinalStep[R]) SQL() (string, []any, error)   { return s.builder().SQL() }
+
+func (s SelectFinalStep[R]) boundDialect() Dialect { return s.builder().dialect }
+
+func (s SelectFinalStep[R]) projectionFields() []node    { return s.builder().projectionFields() }
+func (s SelectFinalStep[R]) render(b *builder)           { s.builder().render(b) }
+func (s SelectFinalStep[R]) renderSubquery(b *builder)   { s.builder().renderSubquery(b) }
+func (s SelectFinalStep[R]) SQL() (string, []any, error) { return s.builder().SQL() }
 func (s SelectFinalStep[R]) SQLFor(d Dialect) (string, []any, error) {
 	return s.builder().SQLFor(d)
 }
@@ -402,9 +406,7 @@ func (s *selectStmt) render(b *builder) {
 	if s.distinct {
 		b.writeString("DISTINCT ")
 	}
-	b.declareAlias = true
-	renderList(b, s.projection)
-	b.declareAlias = false
+	renderProjectionList(b, s.projection)
 
 	if s.from != nil {
 		b.writeString(" FROM ")
@@ -653,6 +655,21 @@ func (s *selectBuilder[R]) using(d Dialect) *selectBuilder[R] {
 
 func (s *selectBuilder[R]) SQL() (string, []any, error) {
 	return s.SQLFor(s.dialect)
+}
+
+func (s *selectBuilder[R]) boundDialect() Dialect { return s.dialect }
+
+func (s *selectBuilder[R]) projectionFields() []node {
+	if s.setOp != nil {
+		if p, ok := s.setOp.left.(projectionFieldsProvider); ok {
+			return p.projectionFields()
+		}
+		return nil
+	}
+	if s.stmt != nil {
+		return s.stmt.projection
+	}
+	return nil
 }
 
 func (s *selectBuilder[R]) SQLFor(d Dialect) (string, []any, error) {

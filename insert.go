@@ -44,27 +44,37 @@ func (r *returningClause) clone() *returningClause {
 	}
 }
 
-func renderReturningItem(b *builder, item node) {
-	inner := item
-	if u, ok := item.(interface{ unwrapExpr() node }); ok {
-		inner = u.unwrapExpr()
+func unwrapAllExpr(item node) node {
+	cur := item
+	for cur != nil {
+		u, ok := cur.(exprUnwrapper)
+		if !ok {
+			return cur
+		}
+		next := u.unwrapExpr()
+		if next == cur {
+			return cur
+		}
+		cur = next
 	}
+	return cur
+}
+
+func renderReturningItem(b *builder, item node) {
+	inner := unwrapAllExpr(item)
 	if col, ok := inner.(*columnNode); ok {
 		b.writeIdentifier(col.name)
 		return
 	}
 	if alias, ok := inner.(*aliasNode); ok {
-		if col, ok := alias.inner.(*columnNode); ok {
+		if col, ok := unwrapAllExpr(alias.inner).(*columnNode); ok {
 			b.writeIdentifier(col.name)
 			b.writeString(" AS ")
 			b.writeIdentifier(alias.alias)
 			return
 		}
 	}
-	prev := b.declareAlias
-	b.declareAlias = true
-	item.render(b)
-	b.declareAlias = prev
+	renderProjectionItem(b, item)
 }
 
 func (r *returningClause) render(b *builder) {
@@ -125,6 +135,7 @@ type insertStmt struct {
 	tableSchema   string
 	tableName     string
 	columns       []string
+	colFields     []AnyField
 	rows          *rowNode
 	defaultValues bool
 	source        Subquery
@@ -139,9 +150,21 @@ func (s *insertStmt) clone() *insertStmt {
 	}
 	cp := *s
 	cp.columns = append([]string(nil), s.columns...)
+	cp.colFields = append([]AnyField(nil), s.colFields...)
 	cp.upsert = s.upsert.clone()
 	cp.returning = s.returning.clone()
 	return &cp
+}
+
+func (s *insertStmt) projectionFields() []node {
+	if s == nil || s.returning == nil {
+		return nil
+	}
+	out := make([]node, len(s.returning.fields))
+	for i, f := range s.returning.fields {
+		out[i] = f
+	}
+	return out
 }
 
 func (s *insertStmt) render(b *builder) {
@@ -303,6 +326,7 @@ func (s InsertFinalStep) builder() *insertBuilder {
 func (s InsertFinalStep) render(b *builder)                       { s.builder().render(b) }
 func (s InsertFinalStep) SQL() (string, []any, error)             { return s.builder().SQL() }
 func (s InsertFinalStep) SQLFor(d Dialect) (string, []any, error) { return s.builder().SQLFor(d) }
+func (s InsertFinalStep) boundDialect() Dialect                   { return s.builder().dialect }
 func (s InsertFinalStep) sqlForQuerier(q Querier) (string, []any, error) {
 	return s.builder().sqlForQuerier(q)
 }
@@ -488,6 +512,7 @@ func (b *insertBuilder) columns(cols []AnyField) *insertBuilder {
 			return cp
 		}
 		cp.stmt.columns = append(cp.stmt.columns, c.Name())
+		cp.stmt.colFields = append(cp.stmt.colFields, c)
 	}
 	return cp
 }
@@ -500,6 +525,12 @@ func (b *insertBuilder) values(values []any) *insertBuilder {
 	}
 	row := make([]node, len(values))
 	for i, v := range values {
+		if i < len(cp.stmt.colFields) {
+			if fb, ok := cp.stmt.colFields[i].(fieldBinder); ok {
+				row[i] = fb.bindValue(v)
+				continue
+			}
+		}
 		row[i] = bindOf(v)
 	}
 	prevLen := 0

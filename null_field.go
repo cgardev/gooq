@@ -81,6 +81,12 @@ func (f nullField[T]) Name() string                    { return f.name }
 func (f nullField[T]) unwrapExpr() node                { return f.expr }
 func (f nullField[T]) selectFieldScanType(sql.Null[T]) {}
 func (f nullField[T]) scanTarget() any                 { return new(sql.Null[T]) }
+func (f nullField[T]) wrapScanDest(dst any) sql.Scanner {
+	if fs := findFieldScanner(f.expr); fs != nil {
+		return fs.wrapScanDest(dst)
+	}
+	return nil
+}
 func (f nullField[T]) cmp(op string, v T) Condition {
 	return newCondition(&binaryPredicate{left: f.expr, op: op, right: bindOf(v)})
 }
@@ -503,10 +509,10 @@ func (j nullJSONField) HasKey(key string) Condition {
 	return newCondition(&jsonbOpNode{left: j.expr, op: "?", right: bindOf(key)})
 }
 func (j nullJSONField) HasAnyKey(keys ...string) Condition {
-	return newCondition(&jsonbOpNode{left: j.expr, op: "?|", right: &textArrayLiteralNode{vals: keys}})
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?|", right: &textArrayLiteralNode{vals: append([]string(nil), keys...)}})
 }
 func (j nullJSONField) HasAllKeys(keys ...string) Condition {
-	return newCondition(&jsonbOpNode{left: j.expr, op: "?&", right: &textArrayLiteralNode{vals: keys}})
+	return newCondition(&jsonbOpNode{left: j.expr, op: "?&", right: &textArrayLiteralNode{vals: append([]string(nil), keys...)}})
 }
 func (j nullJSONField) ConcatJSON(doc json.RawMessage) NullJSONField {
 	return nullJSONField{nullField: nullField[json.RawMessage]{
@@ -522,13 +528,13 @@ func (j nullJSONField) DeleteKey(key string) NullJSONField {
 }
 func (j nullJSONField) ExtractPath(path ...string) NullJSONField {
 	return nullJSONField{nullField: nullField[json.RawMessage]{
-		expr: &jsonbOpNode{left: j.expr, op: "#>", right: &textArrayLiteralNode{vals: path}},
+		expr: &jsonbOpNode{left: j.expr, op: "#>", right: &textArrayLiteralNode{vals: append([]string(nil), path...)}},
 		name: j.name,
 	}}
 }
 func (j nullJSONField) ExtractPathText(path ...string) NullStringField {
 	return nullStringField{nullField: nullField[string]{
-		expr: &jsonbOpNode{left: j.expr, op: "#>>", right: &textArrayLiteralNode{vals: path}},
+		expr: &jsonbOpNode{left: j.expr, op: "#>>", right: &textArrayLiteralNode{vals: append([]string(nil), path...)}},
 		name: j.name,
 	}}
 }
