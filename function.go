@@ -180,6 +180,7 @@ type caseWhen struct {
 // caseNode renders a searched CASE expression: a sequence of WHEN/THEN branches
 // followed by an optional ELSE and a terminating END.
 type caseNode struct {
+	subject     node
 	whens       []caseWhen
 	hasElse     bool
 	elseVal     node
@@ -313,6 +314,10 @@ func (c *caseNode) render(b *builder) {
 		}
 	}
 	b.writeString("CASE")
+	if c.subject != nil {
+		b.writeString(" ")
+		c.subject.render(b)
+	}
 	for _, w := range c.whens {
 		if isNilNode(w.cond) {
 			b.setError(ErrNilOperand)
@@ -402,36 +407,32 @@ func Cast[T any](f AnyField, sqlType string) Field[T] {
 	return field[T]{expr: &castNode{inner: f, sqlType: strings.TrimSpace(sqlType)}, name: "cast"}
 }
 
-// Upper returns UPPER(field), the uppercase form of the text field.
-func Upper(f Field[string]) Field[string] {
-	return field[string]{expr: &funcNode{name: "UPPER", args: []node{f}}, name: "upper"}
+// Upper returns UPPER(field) as a covariant StringField.
+func Upper(f Field[string]) StringField {
+	return stringField{field: field[string]{expr: &funcNode{name: "UPPER", args: []node{f}}, name: "upper"}}
 }
 
-// Lower returns LOWER(field), the lowercase form of the text field.
-func Lower(f Field[string]) Field[string] {
-	return field[string]{expr: &funcNode{name: "LOWER", args: []node{f}}, name: "lower"}
+// Lower returns LOWER(field) as a covariant StringField.
+func Lower(f Field[string]) StringField {
+	return stringField{field: field[string]{expr: &funcNode{name: "LOWER", args: []node{f}}, name: "lower"}}
 }
 
-// Length returns LENGTH(field), the character length of the text field, as a
-// Field[int64].
-func Length(f Field[string]) Field[int64] {
-	return field[int64]{expr: &funcNode{name: "LENGTH", args: []node{f}}, name: "length"}
+// Length returns LENGTH(field) as a covariant NumericField[int64].
+func Length(f Field[string]) NumericField[int64] {
+	return numericField[int64]{field: field[int64]{expr: &funcNode{name: "LENGTH", args: []node{f}}, name: "length"}}
 }
 
-// Trim returns TRIM(field), the text field with leading and trailing whitespace
-// removed.
-func Trim(f Field[string]) Field[string] {
-	return field[string]{expr: &funcNode{name: "TRIM", args: []node{f}}, name: "trim"}
+// Trim returns TRIM(field) as a covariant StringField.
+func Trim(f Field[string]) StringField {
+	return stringField{field: field[string]{expr: &funcNode{name: "TRIM", args: []node{f}}, name: "trim"}}
 }
 
-// Abs returns ABS(field), the absolute value of the numeric field, preserving the
-// field's type.
-func Abs[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "ABS", args: []node{f}}, name: "abs"}
+// Abs returns ABS(field) as a covariant NumericField[T].
+func Abs[T any](f Field[T]) NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &funcNode{name: "ABS", args: []node{f}}, name: "abs"}}
 }
 
-// Round returns ROUND(field), the numeric field rounded to the nearest integer,
-// preserving the field's type.
-func Round[T any](f Field[T]) Field[T] {
-	return field[T]{expr: &funcNode{name: "ROUND", args: []node{f}}, name: "round"}
+// Round returns ROUND(field) as a covariant NumericField[T].
+func Round[T any](f Field[T]) NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &funcNode{name: "ROUND", args: []node{f}}, name: "round"}}
 }

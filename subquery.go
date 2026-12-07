@@ -112,3 +112,12 @@ func (n *scalarSubqueryNode) render(b *builder) {
 func ScalarSubquery[T any](sub Subquery) Field[T] {
 	return field[T]{expr: &scalarSubqueryNode{sub: sub}, name: "subquery"}
 }
+
+// TypedScalarSubquery adapts a single-column SelectQuery[Record1[T]] to a
+// concrete Expr[T], inferring T directly from the subquery's projection.
+func TypedScalarSubquery[T any](sub SelectQuery[Record1[T]]) Expr[T] {
+	if isNilNode(sub) || sub.selectCore() == nil {
+		return Expr[T]{field: field[T]{expr: &errNode{err: ErrNilOperand}, name: "subquery"}}
+	}
+	return Expr[T]{field: field[T]{expr: &scalarSubqueryNode{sub: sub}, name: "subquery"}}
+}

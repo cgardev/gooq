@@ -20,6 +20,10 @@ type builder struct {
 	// unqualifiedCols is true while rendering compound-query ORDER BY terms,
 	// where PostgreSQL requires unqualified output column names.
 	unqualifiedCols bool
+
+	// inlineAll is true during SQLInlined rendering so every bind parameter is
+	// formatted as a safe SQL literal directly into the SQL text.
+	inlineAll bool
 }
 
 // newBuilder creates a builder bound to the given dialect, defaulting to
@@ -77,8 +81,13 @@ func (b *builder) writeIdentifier(parts ...string) {
 	}
 }
 
-// bind appends a bind argument and writes its dialect-specific placeholder.
+// bind appends a bind argument and writes its dialect-specific placeholder, or
+// formats the literal inline when inlineAll is active.
 func (b *builder) bind(v any) {
+	if b.inlineAll {
+		b.writeInlineLiteral(v)
+		return
+	}
 	b.args = append(b.args, v)
 	b.sql.WriteString(b.dialect.placeholder(len(b.args)))
 }

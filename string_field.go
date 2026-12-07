@@ -24,27 +24,12 @@ type StringField interface {
 	// literally as in Contains.
 	EndsWith(text string) Condition
 
-	// Concat returns a field that concatenates this field with the given parts
-	// using the SQL "||" operator. String literals are bound as arguments,
-	// while StringField and Field[string] operands render as their column or
-	// expression.
-	Concat(others ...any) Field[string]
-
-	// Substring returns the portion of the value that starts at the one-based
-	// start position and spans length characters, rendering SUBSTR(expr, start,
-	// length) on both dialects.
-	Substring(start, length int) Field[string]
-	// SubstringFrom returns the portion of the value from the one-based start
-	// position through the end, rendering SUBSTR(expr, start) on both dialects.
-	SubstringFrom(start int) Field[string]
-	// Replace returns the value with every occurrence of the search text
-	// replaced by the replacement text, rendering REPLACE(expr, search,
-	// replacement) on both dialects.
-	Replace(search, replacement string) Field[string]
-	// Position returns the one-based position of the first occurrence of the
-	// given text within the value, or zero when the text does not occur. It
-	// renders STRPOS on PostgreSQL and INSTR on SQLite.
-	Position(text string) Field[int64]
+	Concat(others ...any) StringField
+	Substring(start, length int) StringField
+	SubstringFrom(start int) StringField
+	Replace(search, replacement string) StringField
+	Position(text string) NumericField[int64]
+	AliasAs(alias string) StringField
 }
 
 // stringField is the concrete StringField.
@@ -91,46 +76,47 @@ func (s stringField) EndsWith(text string) Condition {
 	return s.likeEscaped("%" + escapeLikeText(text))
 }
 
-func (s stringField) Concat(others ...any) Field[string] {
+func (s stringField) Concat(others ...any) StringField {
 	parts := make([]node, 0, len(others)+1)
 	parts = append(parts, s.expr)
 	for _, o := range others {
 		parts = append(parts, exprOf(o))
 	}
-	return field[string]{expr: &concatExpr{parts: parts}, name: s.name}
+	return stringField{field: field[string]{expr: &concatExpr{parts: parts}, name: s.name}}
 }
 
-func (s stringField) Substring(start, length int) Field[string] {
+func (s stringField) Substring(start, length int) StringField {
 	// SUBSTR declares integer positions on PostgreSQL; binding int32 lets the
 	// driver declare a type PostgreSQL accepts without an explicit cast.
 	args := []node{s.expr, bindOf(int32(start)), bindOf(int32(length))}
-	return field[string]{expr: &funcNode{name: "SUBSTR", args: args}, name: s.name}
+	return stringField{field: field[string]{expr: &funcNode{name: "SUBSTR", args: args}, name: s.name}}
 }
 
-func (s stringField) SubstringFrom(start int) Field[string] {
+func (s stringField) SubstringFrom(start int) StringField {
 	args := []node{s.expr, bindOf(int32(start))}
-	return field[string]{expr: &funcNode{name: "SUBSTR", args: args}, name: s.name}
+	return stringField{field: field[string]{expr: &funcNode{name: "SUBSTR", args: args}, name: s.name}}
 }
 
-func (s stringField) Replace(search, replacement string) Field[string] {
+func (s stringField) Replace(search, replacement string) StringField {
 	args := []node{s.expr, bindOf(search), bindOf(replacement)}
-	return field[string]{expr: &funcNode{name: "REPLACE", args: args}, name: s.name}
+	return stringField{field: field[string]{expr: &funcNode{name: "REPLACE", args: args}, name: s.name}}
 }
 
-func (s stringField) Position(text string) Field[int64] {
-	return field[int64]{expr: &positionExpr{operand: s.expr, text: bindOf(text)}, name: s.name}
+func (s stringField) Position(text string) NumericField[int64] {
+	return numericField[int64]{field: field[int64]{expr: &positionExpr{operand: s.expr, text: bindOf(text)}, name: s.name}}
 }
 
-// Concat returns a field that concatenates the given parts using the SQL "||"
-// operator. String literals are bound as arguments, while StringField and
-// Field[string] operands render as their column or expression. Both PostgreSQL
-// and SQLite support the "||" operator.
-func Concat(parts ...any) Field[string] {
+func (s stringField) AliasAs(alias string) StringField {
+	return stringField{field: field[string]{expr: &aliasNode{inner: s.expr, alias: alias}, name: alias}}
+}
+
+// Concat returns a covariant StringField concatenating the given parts using "||".
+func Concat(parts ...any) StringField {
 	nodes := make([]node, len(parts))
 	for i, p := range parts {
 		nodes[i] = exprOf(p)
 	}
-	return field[string]{expr: &concatExpr{parts: nodes}}
+	return stringField{field: field[string]{expr: &concatExpr{parts: nodes}}}
 }
 
 // NewStringField builds a qualified text column field.
@@ -205,20 +191,21 @@ func (p *positionExpr) render(b *builder) {
 // field or expression as an identifier instead of binding a value.
 type NumericField[T any] interface {
 	Field[T]
-	Add(v T) Field[T]
-	Sub(v T) Field[T]
-	Mul(v T) Field[T]
-	Div(v T) Field[T]
-	ModVal(v T) Field[T]
+	Add(v T) NumericField[T]
+	Sub(v T) NumericField[T]
+	Mul(v T) NumericField[T]
+	Div(v T) NumericField[T]
+	ModVal(v T) NumericField[T]
 
-	AddField(other Field[T]) Field[T]
-	SubField(other Field[T]) Field[T]
-	MulField(other Field[T]) Field[T]
-	DivField(other Field[T]) Field[T]
-	ModField(other Field[T]) Field[T]
+	AddField(other Field[T]) NumericField[T]
+	SubField(other Field[T]) NumericField[T]
+	MulField(other Field[T]) NumericField[T]
+	DivField(other Field[T]) NumericField[T]
+	ModField(other Field[T]) NumericField[T]
 
 	// Neg returns a field that negates this expression, rendering "-(expr)".
-	Neg() Field[T]
+	Neg() NumericField[T]
+	AliasAs(alias string) NumericField[T]
 }
 
 // numericField is the concrete NumericField.
@@ -226,31 +213,35 @@ type numericField[T any] struct {
 	field[T]
 }
 
-func (n numericField[T]) arith(op string, v T) Field[T] {
-	return field[T]{expr: &arithExpr{left: n.expr, op: op, right: bindOf(v)}, name: n.name}
+func (n numericField[T]) arith(op string, v T) NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &arithExpr{left: n.expr, op: op, right: bindOf(v)}, name: n.name}}
 }
 
-// arithField builds an arithmetic expression whose right operand is another
-// field's expression node, so the rendered SQL references the other column or
-// expression directly instead of binding a value.
-func (n numericField[T]) arithField(op string, other Field[T]) Field[T] {
-	return field[T]{expr: &arithExpr{left: n.expr, op: op, right: exprOf(other)}, name: n.name}
+func (n numericField[T]) arithField(op string, other Field[T]) NumericField[T] {
+	if isNilNode(other) {
+		return numericField[T]{field: field[T]{expr: &errNode{err: ErrNilOperand}, name: n.name}}
+	}
+	return numericField[T]{field: field[T]{expr: &arithExpr{left: n.expr, op: op, right: exprOf(other)}, name: n.name}}
 }
 
-func (n numericField[T]) Add(v T) Field[T]    { return n.arith("+", v) }
-func (n numericField[T]) Sub(v T) Field[T]    { return n.arith("-", v) }
-func (n numericField[T]) Mul(v T) Field[T]    { return n.arith("*", v) }
-func (n numericField[T]) Div(v T) Field[T]    { return n.arith("/", v) }
-func (n numericField[T]) ModVal(v T) Field[T] { return n.arith("%", v) }
+func (n numericField[T]) Add(v T) NumericField[T]    { return n.arith("+", v) }
+func (n numericField[T]) Sub(v T) NumericField[T]    { return n.arith("-", v) }
+func (n numericField[T]) Mul(v T) NumericField[T]    { return n.arith("*", v) }
+func (n numericField[T]) Div(v T) NumericField[T]    { return n.arith("/", v) }
+func (n numericField[T]) ModVal(v T) NumericField[T] { return n.arith("%", v) }
 
-func (n numericField[T]) AddField(other Field[T]) Field[T] { return n.arithField("+", other) }
-func (n numericField[T]) SubField(other Field[T]) Field[T] { return n.arithField("-", other) }
-func (n numericField[T]) MulField(other Field[T]) Field[T] { return n.arithField("*", other) }
-func (n numericField[T]) DivField(other Field[T]) Field[T] { return n.arithField("/", other) }
-func (n numericField[T]) ModField(other Field[T]) Field[T] { return n.arithField("%", other) }
+func (n numericField[T]) AddField(other Field[T]) NumericField[T] { return n.arithField("+", other) }
+func (n numericField[T]) SubField(other Field[T]) NumericField[T] { return n.arithField("-", other) }
+func (n numericField[T]) MulField(other Field[T]) NumericField[T] { return n.arithField("*", other) }
+func (n numericField[T]) DivField(other Field[T]) NumericField[T] { return n.arithField("/", other) }
+func (n numericField[T]) ModField(other Field[T]) NumericField[T] { return n.arithField("%", other) }
 
-func (n numericField[T]) Neg() Field[T] {
-	return field[T]{expr: &negExpr{operand: n.expr}, name: n.name}
+func (n numericField[T]) Neg() NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &negExpr{operand: n.expr}, name: n.name}}
+}
+
+func (n numericField[T]) AliasAs(alias string) NumericField[T] {
+	return numericField[T]{field: field[T]{expr: &aliasNode{inner: n.expr, alias: alias}, name: alias}}
 }
 
 // NewNumericField builds a qualified numeric column field.

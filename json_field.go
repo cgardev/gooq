@@ -26,7 +26,7 @@ type JSONField interface {
 	// GetAttributeAsText returns the value of the named object attribute as
 	// text, rendering "expr ->> key". A JSON string loses its surrounding
 	// quotes; any other value renders in its JSON representation.
-	GetAttributeAsText(key string) Field[string]
+	GetAttributeAsText(key string) StringField
 
 	// GetElement returns the array element at the given zero-based index as a
 	// JSON document, rendering "expr -> index". The result is itself a
@@ -35,7 +35,8 @@ type JSONField interface {
 
 	// GetElementAsText returns the array element at the given zero-based index
 	// as text, rendering "expr ->> index".
-	GetElementAsText(index int) Field[string]
+	GetElementAsText(index int) StringField
+	AliasAs(alias string) JSONField
 }
 
 // jsonField is the concrete JSONField.
@@ -80,16 +81,20 @@ func (j jsonField) GetAttribute(key string) JSONField {
 	return jsonField{field: field[json.RawMessage]{expr: j.access(bindOf(key), false), name: j.name}}
 }
 
-func (j jsonField) GetAttributeAsText(key string) Field[string] {
-	return field[string]{expr: j.access(bindOf(key), true), name: j.name}
+func (j jsonField) GetAttributeAsText(key string) StringField {
+	return stringField{field: field[string]{expr: j.access(bindOf(key), true), name: j.name}}
 }
 
 func (j jsonField) GetElement(index int) JSONField {
 	return jsonField{field: field[json.RawMessage]{expr: j.access(jsonElementIndex(index), false), name: j.name}}
 }
 
-func (j jsonField) GetElementAsText(index int) Field[string] {
-	return field[string]{expr: j.access(jsonElementIndex(index), true), name: j.name}
+func (j jsonField) GetElementAsText(index int) StringField {
+	return stringField{field: field[string]{expr: j.access(jsonElementIndex(index), true), name: j.name}}
+}
+
+func (j jsonField) AliasAs(alias string) JSONField {
+	return jsonField{field: field[json.RawMessage]{expr: &aliasNode{inner: j.expr, alias: alias}, name: alias}}
 }
 
 // NewJSONField builds a qualified JSON or JSONB column field.

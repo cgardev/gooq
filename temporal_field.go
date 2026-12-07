@@ -23,24 +23,20 @@ type TemporalField interface {
 	// of the value as an integer field: Year the four-digit year, Month 1-12,
 	// Day 1-31, Hour 0-23, Minute 0-59, and Second 0-59. Second discards any
 	// fractional part on both dialects.
-	Year() Field[int64]
-	Month() Field[int64]
-	Day() Field[int64]
-	Hour() Field[int64]
-	Minute() Field[int64]
-	Second() Field[int64]
+	Year() NumericField[int64]
+	Month() NumericField[int64]
+	Day() NumericField[int64]
+	Hour() NumericField[int64]
+	Minute() NumericField[int64]
+	Second() NumericField[int64]
 
-	// Calendar arithmetic. Each returns a field shifted by the given number of
-	// units; a negative count shifts into the past. On SQLite the result is the
-	// text produced by DATETIME ("YYYY-MM-DD HH:MM:SS"), which compares
-	// correctly against other DATETIME results but scans as text rather than as
-	// a time.Time.
-	AddYears(count int) Field[time.Time]
-	AddMonths(count int) Field[time.Time]
-	AddDays(count int) Field[time.Time]
-	AddHours(count int) Field[time.Time]
-	AddMinutes(count int) Field[time.Time]
-	AddSeconds(count int) Field[time.Time]
+	AddYears(count int) TemporalField
+	AddMonths(count int) TemporalField
+	AddDays(count int) TemporalField
+	AddHours(count int) TemporalField
+	AddMinutes(count int) TemporalField
+	AddSeconds(count int) TemporalField
+	AliasAs(alias string) TemporalField
 }
 
 // temporalField is the concrete TemporalField.
@@ -131,27 +127,31 @@ func (e *dateAddExpr) render(b *builder) {
 	b.writeString("))")
 }
 
-func (t temporalField) extract(part datePart) Field[int64] {
-	return field[int64]{expr: &extractExpr{operand: t.expr, part: part}, name: t.name}
+func (t temporalField) extract(part datePart) NumericField[int64] {
+	return numericField[int64]{field: field[int64]{expr: &extractExpr{operand: t.expr, part: part}, name: t.name}}
 }
 
-func (t temporalField) Year() Field[int64]   { return t.extract(partYear) }
-func (t temporalField) Month() Field[int64]  { return t.extract(partMonth) }
-func (t temporalField) Day() Field[int64]    { return t.extract(partDay) }
-func (t temporalField) Hour() Field[int64]   { return t.extract(partHour) }
-func (t temporalField) Minute() Field[int64] { return t.extract(partMinute) }
-func (t temporalField) Second() Field[int64] { return t.extract(partSecond) }
+func (t temporalField) Year() NumericField[int64]   { return t.extract(partYear) }
+func (t temporalField) Month() NumericField[int64]  { return t.extract(partMonth) }
+func (t temporalField) Day() NumericField[int64]    { return t.extract(partDay) }
+func (t temporalField) Hour() NumericField[int64]   { return t.extract(partHour) }
+func (t temporalField) Minute() NumericField[int64] { return t.extract(partMinute) }
+func (t temporalField) Second() NumericField[int64] { return t.extract(partSecond) }
 
-func (t temporalField) add(part datePart, count int) Field[time.Time] {
-	return field[time.Time]{expr: &dateAddExpr{operand: t.expr, part: part, count: count}, name: t.name}
+func (t temporalField) add(part datePart, count int) TemporalField {
+	return temporalField{field: field[time.Time]{expr: &dateAddExpr{operand: t.expr, part: part, count: count}, name: t.name}}
 }
 
-func (t temporalField) AddYears(count int) Field[time.Time]   { return t.add(partYear, count) }
-func (t temporalField) AddMonths(count int) Field[time.Time]  { return t.add(partMonth, count) }
-func (t temporalField) AddDays(count int) Field[time.Time]    { return t.add(partDay, count) }
-func (t temporalField) AddHours(count int) Field[time.Time]   { return t.add(partHour, count) }
-func (t temporalField) AddMinutes(count int) Field[time.Time] { return t.add(partMinute, count) }
-func (t temporalField) AddSeconds(count int) Field[time.Time] { return t.add(partSecond, count) }
+func (t temporalField) AddYears(count int) TemporalField   { return t.add(partYear, count) }
+func (t temporalField) AddMonths(count int) TemporalField  { return t.add(partMonth, count) }
+func (t temporalField) AddDays(count int) TemporalField    { return t.add(partDay, count) }
+func (t temporalField) AddHours(count int) TemporalField   { return t.add(partHour, count) }
+func (t temporalField) AddMinutes(count int) TemporalField { return t.add(partMinute, count) }
+func (t temporalField) AddSeconds(count int) TemporalField { return t.add(partSecond, count) }
+
+func (t temporalField) AliasAs(alias string) TemporalField {
+	return temporalField{field: field[time.Time]{expr: &aliasNode{inner: t.expr, alias: alias}, name: alias}}
+}
 
 // NewTemporalField builds a qualified temporal column field.
 func NewTemporalField(base TableImpl, name string) TemporalField {

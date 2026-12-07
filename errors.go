@@ -86,6 +86,11 @@ var ErrTxUnsupported = errors.New("gooq: underlying Querier does not support Beg
 // is still active.
 var ErrConcurrentSavepoint = errors.New("gooq: concurrent sibling savepoint on the same transaction")
 
+// ErrUnsupportedInlineValue is recorded when Inline or SQLInlined encounters a
+// value that cannot be safely formatted as an inline SQL literal (such as NaN,
+// Inf, a NUL byte, or an unsupported Go type).
+var ErrUnsupportedInlineValue = errors.New("gooq: value cannot be formatted as an inline SQL literal")
+
 // ErrInvalidChunkSize is returned by BulkInsert when a non-positive chunk size
 // is configured.
 var ErrInvalidChunkSize = errors.New("gooq: bulk insert chunk size must be positive")
